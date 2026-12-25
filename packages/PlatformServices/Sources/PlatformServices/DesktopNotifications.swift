@@ -36,6 +36,8 @@ open class DesktopNotifications: PlatformNotifications {
     private var observation: PlatformObservation?
     private var replies: [String: PlatformNotificationReplyAction] = [:]
     private var lastSound = -TimeInterval.infinity
+    private var quitting: PlatformObservation?
+    private var hasQuit = false
 
     public init(label: String, isolate: ((@escaping () -> Void) -> Void)? = nil,
                 deliver: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
@@ -54,6 +56,7 @@ open class DesktopNotifications: PlatformNotifications {
 
     public func setCategories(_ categories: [PlatformNotificationCategory]) {
         run { center in
+            center.limitToThisRun()
             center.replies = [:]
             for category in categories { center.replies[category.identifier] = category.reply }
         }
@@ -67,6 +70,8 @@ open class DesktopNotifications: PlatformNotifications {
     public func pending(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) { read({ $0.pendingItems() }, completion) }
     open func removeDelivered(identifiers: [String]) {}
     open func removePending(identifiers: [String]) {}
+    open func removeEarlierRuns() {}
+    open func removeShown() {}
     open func deliveredItems() -> [PlatformDeliveredNotification] { [] }
     open func pendingItems() -> [PlatformDeliveredNotification] { [] }
 
@@ -87,9 +92,25 @@ open class DesktopNotifications: PlatformNotifications {
         }
     }
 
+    public final func limitToThisRun() {
+        guard quitting == nil else { return }
+        removeEarlierRuns()
+        quitting = NotificationCenter.default.observe([Platform.current.application.notification(.willTerminate)]) { [weak self] in self?.quit() }
+    }
+
+    private func quit() {
+        let removed = DispatchSemaphore(value: 0)
+        isolate { [self] in
+            removeShown()
+            hasQuit = true
+            removed.signal()
+        }
+        _ = removed.wait(timeout: .now() + 1)
+    }
+
     public final func run(ifReleased fallback: (() -> Void)? = nil, _ body: @escaping (DesktopNotifications) -> Void) {
         isolate { [weak self, deliver] in
-            if let self { body(self) }
+            if let self, !self.hasQuit { body(self) }
             else if let fallback { deliver(fallback) }
         }
     }

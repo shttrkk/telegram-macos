@@ -41,7 +41,7 @@ final class WindowsToastPictureTests: XCTestCase {
         post("m1", nil)
         XCTAssertEqual(files(), [])
         XCTAssertNil(logo("m1"))
-        for end in [{ self.toasts.activate($0) }, { self.center.removeDelivered(identifiers: [$0]) }, { self.toasts.dismiss($0) }] as [(String) -> Void] {
+        for end in [{ self.toasts.activate($0) }, { self.center.removeDelivered(identifiers: [$0]) }, { self.toasts.dismiss($0) }, { _ in self.quit() }] as [(String) -> Void] {
             post("m2", dot)
             XCTAssertEqual(files().count, 1)
             end("m2")
@@ -66,8 +66,22 @@ final class WindowsToastPictureTests: XCTestCase {
         post("m1", dot)
         XCTAssertEqual(files().count, 1)
         center = makeCenter()
+        XCTAssertEqual(files().count, 1)
         XCTAssertTrue(post("m2", nil))
         XCTAssertEqual(files(), [])
+    }
+
+    func testQuittingLeavesTheToastsAndFilesOfAnotherCopy() {
+        post("m1", dot)
+        let first = center
+        center = makeCenter()
+        post("m2", dot)
+        center = first
+        post("m3", dot)
+        XCTAssertEqual(toasts.titles, ["m2", "m3"])
+        quit()
+        XCTAssertEqual(toasts.titles, ["m2"])
+        XCTAssertEqual(files().map(\.lastPathComponent), [logo("m2")?["src"].flatMap(URL.init(string:))?.lastPathComponent])
     }
 
     func testAPictureThatCannotBeUsedDoesNotStopTheToast() throws {
@@ -88,6 +102,8 @@ final class WindowsToastPictureTests: XCTestCase {
     private func picture(width: Int, height: Int, pixels: [UInt8]) -> PlatformImage {
         PlatformImage(width: width, height: height, pixels: PlatformPixels(premultipliedRGBA: Data(pixels))) ?? .empty
     }
+
+    private func quit() { NotificationCenter.default.post(name: Platform.current.application.notification(.willTerminate), object: nil) }
 
     private func makeCenter() -> WindowsNotificationCenter {
         WindowsNotificationCenter(bus: toasts, pictures: folder, isolate: { $0() }, deliver: { $0() })
