@@ -52,6 +52,16 @@ test "voice calls render the title, buttons, invitation, and active and inactive
     expectCall("calls.leave", args: ["", false])
 }
 
+test "a window that can't stay above the others has no button for it" {
+    set(data: mergeRecord(state("data"), ["windowPinned": nil]))
+    expect(!element("pin-window-btn").exists)
+    expect(element("settings-btn").visible)
+    set(data: mergeRecord(state("data"), ["windowPinned": true]))
+    expect(element("pin-window-btn").visible)
+    tap("pin-window-btn")
+    expectCall("ui.publish", args: [["setWindowPinned", false]])
+}
+
 test "an organizer can open participant actions and invite a peer from the keyboard" {
     fixture("recording-organizer")
     expect(!element("peer-action-ada").disabled)

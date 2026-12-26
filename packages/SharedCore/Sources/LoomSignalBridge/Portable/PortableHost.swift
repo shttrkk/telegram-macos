@@ -254,7 +254,7 @@ open class PortableWindow: LoomPresentedWindow, DocumentWindow, DialogWindow, De
     public var exposure: Signal<Bool, NoError> { shown.get() }
     public var keyWindowUpdater: Signal<Bool, NoError> { key.get() }
     public var mainNavigation: LoomNavigationHost? { rootController as? LoomNavigationHost }
-    public func matchLevel(of window: PlatformWindow) {}
+    public func matchLevel(of window: PlatformWindow) { staysOnTop = (window as? LoomPresentedWindow)?.staysOnTop == true }
     public func onCloseModals(_ close: @escaping (HandlerWindow) -> Void) { closeModals = close }
     public func dimControls(alpha: CGFloat, for owner: ObjectIdentifier) {}
     public func hideSheets() {}

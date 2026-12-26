@@ -110,7 +110,6 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
 
     private let factsPromise = Promise<GroupCallFacts>()
 
-    private var windowPinned = false
     private var windowShown = true
     private var captionsState = CallCaptionsState(status: .off)
 
@@ -355,7 +354,7 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
     }
 
     override var hostRecord: LoomRecord {
-        ["windowPinned": .bool(windowPinned), "windowShown": .bool(windowShown), "reactionsReady": .bool(reactionStripReady),
+        ["windowPinned": resolvedWindow()?.isPinned.map(Value.bool) ?? .null, "windowShown": .bool(windowShown), "reactionsReady": .bool(reactionStripReady),
          "captions": Self.captionRecords(captionsState), "captionStatus": Self.captionStatus(captionsState)]
     }
 
@@ -418,7 +417,6 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
             resize(originView.frame.size)
         }
         guard let window = resolvedWindow() else { return }
-        windowPinned = window.isPinned
 
         let onPointer: (PlatformInputEvent) -> KeyHandlerResult = { [weak self] _ in
             if let view = self?.originView { view.runtime.handle("playerControlsPointerMoved") }
@@ -506,7 +504,6 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
     func toggleWindowFullScreen() {
         guard let window = resolvedWindow() else { return }
         window.isPinned = false
-        windowPinned = false
         window.toggleFullScreen(nil)
         publish()
     }
@@ -514,9 +511,7 @@ public final class GroupCallLoomSession: GroupCallRoom, LoomScreenLibrary {
     func zoomWindow() { resolvedWindow()?.performZoom(nil) }
 
     func setWindowPinned(_ pinned: Bool) {
-        guard let window = resolvedWindow() else { return }
-        window.isPinned = pinned
-        windowPinned = pinned
+        resolvedWindow()?.isPinned = pinned
         publish()
     }
 

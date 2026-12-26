@@ -9,7 +9,8 @@ import PlatformServices
 import SwiftSignalKit
 
 class PortableCallWindow: PortableWindow, PeerCallWindow {
-    var isPinned = false
+    static var environment = ProcessInfo.processInfo.environment
+    var isPinned: Bool? { get { Self.environment["WAYLAND_DISPLAY"]?.isEmpty == false ? nil : staysOnTop } set { staysOnTop = newValue == true } }
     private let full = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var exitedFullScreen: (() -> Void)?
     private var unzoomed: CGRect?

@@ -147,7 +147,7 @@ public extension Window {
     var exposure: Signal<Bool, NoError> { combineLatest(visibility, takeOcclusionState) |> map { [weak self] _, _ in self?.isExposed == true } }
 
     var unoccluded: Signal<Bool, NoError> { takeOcclusionState |> map { $0.contains(.visible) } }
-    var isPinned: Bool { get { level == .popUpMenu } set { level = newValue ? .popUpMenu : .normal } }
+    var isPinned: Bool? { get { level == .popUpMenu } set { level = newValue == true ? .popUpMenu : .normal } }
 
     func styleForCall() {
         isOpaque = true

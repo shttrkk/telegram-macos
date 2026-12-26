@@ -18,6 +18,7 @@ scenario "default" {
         "videoAreaHeight": 200,
         "controlsTooltip": "",
         "myAudioLevel": 0,
+        "windowPinned": false,
         "members": [
             [
                 "key": "ada", "peerId": "101", "title": "Ada", "compactTitle": "Ada", "avatar": "peer:101", "index": 0,

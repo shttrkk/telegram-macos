@@ -41,5 +41,8 @@ final class CallVideoGeometryTests: XCTestCase {
         XCTAssertEqual(CallWindowGeometry.local(CGRect(origin: rect.origin, size: .zero), in: screen), [100, 500, 0, 0])
         XCTAssertTrue(CallWindowGeometry.fits(rect.size))
         XCTAssertFalse(CallWindowGeometry.fits(CGSize(width: 201, height: 120)))
+        let odd = CGRect(x: 100, y: 50, width: 1001, height: 701), size = CGSize(width: 400, height: 300)
+        XCTAssertEqual(CallWindowGeometry.centred(size, in: odd) { ($0 * 2).rounded(.down) / 2 }, CGRect(x: 400.5, y: 250.5, width: 400, height: 300))
+        XCTAssertEqual(CallWindowGeometry.centred(size, in: odd) { $0.rounded(.down) }, CGRect(x: 400, y: 250, width: 400, height: 300))
     }
 }

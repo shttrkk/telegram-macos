@@ -69,7 +69,7 @@ public protocol DialogWindow: HandlerWindow {
 public protocol CallWindow: HandlerWindow, DesktopWindow {
     var fullScreen: Signal<Bool, NoError> { get }
     var unoccluded: Signal<Bool, NoError> { get }
-    var isPinned: Bool { get set }
+    var isPinned: Bool? { get set }
     func performZoom(_ sender: Any?)
     func styleForCall()
     func hostCall(_ page: LoomScreenHost) -> LoomNavigationHost

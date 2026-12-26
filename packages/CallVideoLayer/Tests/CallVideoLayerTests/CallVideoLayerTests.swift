@@ -336,9 +336,17 @@ final class CallVideoLayerTests: XCTestCase {
         XCTAssertEqual(left, 1)
         window.toggleFullScreen(nil)
         XCTAssertEqual(left, 2)
+        let shown = window as? LoomPresentedWindow, picker = PortableWindow(size: CGSize(width: 100, height: 50)), environment = PortableCallWindow.environment
+        defer { PortableCallWindow.environment = environment }
+        PortableCallWindow.environment = ["WAYLAND_DISPLAY": ""]
         window.isPinned = true
+        picker.matchLevel(of: window)
+        XCTAssertEqual([window.isPinned, shown?.staysOnTop, picker.staysOnTop], [true, true, true])
         window.styleForCall()
-        XCTAssertFalse(window.isPinned)
+        picker.matchLevel(of: window)
+        XCTAssertEqual([window.isPinned, shown?.staysOnTop, picker.staysOnTop], [false, false, false])
+        PortableCallWindow.environment = ["WAYLAND_DISPLAY": "wayland-0"]
+        XCTAssertNil(window.isPinned)
         let overlay = window.makeOverlay(LoomHostView(frame: .zero), size: CGSize(width: 100, height: 50))
         XCTAssertFalse(overlay.isVisible)
         window.attach(overlay)

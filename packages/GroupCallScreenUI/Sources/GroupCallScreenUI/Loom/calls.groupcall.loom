@@ -1020,10 +1020,12 @@ component TitleBar() {
                     .id("hide-peers-btn")
                     .accessibility(l10n(data.hideParticipants ? "VoiceOver.Common.Show" : "VoiceOver.Common.Hide"), role: "button")
             }
-            GlassButton(image: data.windowPinned ? "theme:Icon_GroupCall_Unpin:white" : "theme:Icon_GroupCall_Pin:white", size: 36, appearance: "dark").pressScale(1.03)
-                .onTap { emit("togglePinWindow") }
-                .id("pin-window-btn")
-                .accessibility(l10n(data.windowPinned ? "VoiceOver.Common.Unpin" : "VoiceOver.Common.Pin"), role: "button")
+            if data.windowPinned != nil {
+                GlassButton(image: data.windowPinned ? "theme:Icon_GroupCall_Unpin:white" : "theme:Icon_GroupCall_Pin:white", size: 36, appearance: "dark").pressScale(1.03)
+                    .onTap { emit("togglePinWindow") }
+                    .id("pin-window-btn")
+                    .accessibility(l10n(data.windowPinned ? "VoiceOver.Common.Unpin" : "VoiceOver.Common.Pin"), role: "button")
+            }
             GlassButton(image: "theme:Icon_GroupCall_SettingsSmall:white", size: 36, appearance: "dark").pressScale(1.03)
                 .onTap { emit("openSettings") }
                 .id("settings-btn").morphRadius()
