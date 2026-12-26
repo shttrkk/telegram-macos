@@ -54,7 +54,7 @@ let production = takeFlag("--production") || TelegramStart.hasOwnFolder && sampl
 let removesData = takeFlag("--remove-data")
 let isDark = takeFlag("--night") ? true : takeFlag("--day") ? false : nil
 let links = markedLinks + TelegramStart.takeLinks(from: &arguments)
-let restart = TelegramStart.restartArguments(given, links: links)
+let restart = TelegramStart.restartArguments(given, links: links + (shareArguments ?? []))
 var windowButtons: CGPoint?
 
 func end(_ status: Int32) -> Never {
