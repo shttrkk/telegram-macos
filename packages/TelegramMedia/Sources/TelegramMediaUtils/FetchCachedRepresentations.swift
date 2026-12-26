@@ -138,28 +138,12 @@ public func fetchCachedResourceRepresentation(account: Account, resource: MediaR
                 return fetchCachedBlurredWallpaperRepresentation(resourceData: data)
         }
     } else if let representation = representation as? CachedPatternWallpaperMaskRepresentation {
-        
-        let patternSignal = representation.pattern.flatMap {
-            return account.postbox.mediaBox.resourceData($0.resource, option: .complete(waitUntilFetchStatus: false)) |> map(Optional.init)
-        } ?? .single(nil)
-        
-        let modelSignal = representation.model.flatMap {
-            return account.postbox.mediaBox.resourceData($0.resource, option: .complete(waitUntilFetchStatus: false)) |> map(Optional.init)
-        } ?? .single(nil)
-        
-        let resourceSignal = account.postbox.mediaBox.resourceData(resource, option: .complete(waitUntilFetchStatus: false))
-        
-        return combineLatest(resourceSignal, modelSignal, patternSignal)
+        func loaded(_ resource: MediaResource?) -> Signal<MediaResourceData?, NoError> {
+            resource.map { account.postbox.mediaBox.resourceData($0, option: .complete(waitUntilFetchStatus: false)) |> map(Optional.init) } ?? .single(nil)
+        }
+        return combineLatest(loaded(resource), loaded(representation.model?.resource), loaded(representation.pattern?.resource))
             |> mapToSignal { data, modelData, patternData -> Signal<CachedMediaResourceRepresentationResult, NoError> in
-                if !data.complete {
-                    return .complete()
-                }
-                if let modelData, !modelData.complete {
-                    return .complete()
-                }
-                if let patternData, !patternData.complete {
-                    return .complete()
-                }
+                guard let data, [data, modelData, patternData].allSatisfy({ $0?.complete != false }) else { return .complete() }
                 return fetchCachedPatternWallpaperMaskRepresentation(resourceData: data, representation: representation, patternData: patternData)
         }
     } else if let resource = resource as? MapSnapshotMediaResource, let _ = representation as? MapSnapshotMediaResourceRepresentation {
@@ -203,7 +187,7 @@ private func fetchCachedPatternWallpaperMaskRepresentation(resourceData: MediaRe
             let size = pattern.dimensions?.size ?? CGSize(width: 512, height: 512)
             patternPreview = lottieRaster(from: bytes, size: size, scale: 2).flatMap { DocumentImagePreview(image: PlatformImage($0), size: size) }
         }
-        let request = DocumentClient.fast.wallpaperSVG(data: data, size: CGSize(width: 400, height: 800), pattern: patternPreview, scale: System.backingScale) { wallpaper in
+        let request = DocumentClient.fast.wallpaperSVG(data: data, size: CGSize(width: 400, height: 800), pattern: patternPreview, scale: min(3, max(1, System.backingScale))) { wallpaper in
             if let pixels = wallpaper?.image?.makeImage()?.cgImage {
                 let path = temporaryMediaFolder + UUID().uuidString
                 if writeCachedImage(imageWithEightBitChannels(pixels) ?? pixels, to: URL(fileURLWithPath: path), type: "public.png", quality: 1) {
