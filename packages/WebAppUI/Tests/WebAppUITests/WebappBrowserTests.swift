@@ -167,6 +167,20 @@ final class WebappBrowserTests: WebPageTestCase {
         XCTAssertEqual(shown, "one.ton two.ton*")
     }
 
+    func testCloseTabKeyWorksOnlyInTheBrowserAndDigitsStayForItsWindow() throws {
+        let input = DesktopInput(host: HeadlessInputHost())
+        Platform.install(Platform.headless(windows: windows, webViews: webViews, input: input))
+        state = BrowserStateContext(context: context)
+        try show("one")
+        _ = try open("two")
+        let key = DesktopInputEvent(typeMask: DesktopInputEvent.mask(for: .keyDown), kind: .keyDown, hostWindow: window, characters: "w", modifiers: .meta, location: .zero)
+        XCTAssertNotNil(input.dispatchLocal(key))
+        XCTAssertNotNil(input.dispatchLocal(key.copy(hostWindow: browser.window, characters: "1", keyPress: 18)))
+        XCTAssertEqual(shown, "one.ton two.ton*")
+        XCTAssertNil(input.dispatchLocal(key.copy(hostWindow: browser.window)))
+        XCTAssertEqual(shown, "one.ton*")
+    }
+
     func testClosingTheLastTabClosesTheBrowser() throws {
         try show("one")
         XCTAssertTrue(state.browser === browser)

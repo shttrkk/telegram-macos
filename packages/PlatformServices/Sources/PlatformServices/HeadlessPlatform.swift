@@ -470,6 +470,14 @@ final class HeadlessApplication: PlatformApplication, PlatformInput {
     var pressedMouseButtons: Int { return 0 }
 }
 
+open class HeadlessInputHost: DesktopInputHost {
+    public var currentEvent: DesktopInputEvent?
+    public let mouseLocation = CGPoint.zero, pressedMouseButtons = 0, keyboardLanguages: [String] = [], keyboardLanguage: String? = nil, idleTime: TimeInterval = 0
+    public let keyboardSelectionDidChange = Notification.Name("Platform.keyboardSelectionDidChange")
+    public init() {}
+    public func postEvent(_ event: DesktopInputEvent, atStart: Bool) {}
+}
+
 private final class HeadlessGlass: PlatformGlassFactory {
     let available = false
     var enabled: Bool { get { false } set {} }
