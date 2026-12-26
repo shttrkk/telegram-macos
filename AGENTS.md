@@ -137,7 +137,7 @@ These are the modules you will touch most. Find anything else with `grep -rn "fu
 
 ### Moving code into packages
 - Packages enforce runtime exclusivity (the app has it off), so `inout` access conflicts can trap after a move
-- `BETA`/`STABLE`/`ALPHA`/`APP_STORE` are false in packages in Xcode UI builds; only `buildbox/build-mac.sh` sets them
+- `BETA`/`STABLE`/`ALPHA`/`APP_STORE` are false in packages in Xcode UI builds; only `buildbox/build-mac.sh` and, for a release build, `packages/TelegramHost/build.py` set them
 - App extensions such as `Peer.isForum` and `Peer.displayLetters` shadow TelegramCore members; in a package, call them through hooks
 
 

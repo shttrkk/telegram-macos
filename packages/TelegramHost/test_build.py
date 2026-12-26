@@ -277,7 +277,7 @@ class ResourceStagingTests(unittest.TestCase):
                 OFFICIAL_SKINS=root / "skins/OfficialSkins", GRAMMARS=root / "submodules/libprisma/libprisma/grammars.dat",
                 SYSTEM="Linux", PROGRAM=str, run=lambda *_, **__: None, products=lambda *_, **__: self.output,
                 call_engine=lambda *_, **__: root / "calls/lib", rust_library=lambda *_, **__: True,
-                app_information=lambda *_, **__: {}, build_helpers=lambda *_, **__: None), contextlib.redirect_stdout(io.StringIO()):
+                app_information=lambda *_, **__: {"SOURCE": "DEBUG"}, build_helpers=lambda *_, **__: None), contextlib.redirect_stdout(io.StringIO()):
             build.main()
 
     def check_resources(self, root, text):
@@ -384,7 +384,7 @@ class CallPreflightTests(unittest.TestCase):
         changed = {"CALL_ENGINE": self.root / "core-xprojects/calls/build", "FFMPEG": self.root / "core-xprojects/ffmpeg/build",
                    "GRAMMARS": self.root / "grammars.dat", "PACKAGE": self.root / "packages/TelegramHost", "PROGRAM": str,
                    "run": lambda *_, **__: None, "products": lambda *_, **__: self.output,
-                   "app_information": lambda *_, **__: {}, "build_helpers": lambda *_, **__: None}
+                   "app_information": lambda *_, **__: {"SOURCE": "DEBUG"}, "build_helpers": lambda *_, **__: None}
         for name, value in changed.items():
             patcher = patch.object(build, name, value)
             patcher.start()
@@ -482,6 +482,25 @@ class CallPreflightTests(unittest.TestCase):
             build.main()
         self.assertEqual(self.checked, [([], [])])
         self.assertEqual(self.began, [])
+
+
+class ChannelTests(unittest.TestCase):
+    def conditions(self, system, configuration):
+        arguments = ["build.py", "--engine", "engine", "--unchecked", "--configuration", configuration]
+        with patch.dict(os.environ), patch.object(sys, "argv", arguments), patch.object(shutil, "copyfile"), \
+                patch.multiple(build, SYSTEM=system, GRAMMARS=Path(__file__), call_engine=lambda *_: build.CALL_ENGINE, rust_library=lambda *_: True,
+                               windows_resource=lambda *_: "Telegram.res", short_folder=lambda _: contextlib.nullcontext([])), \
+                patch.object(build, "products", side_effect=InterruptedError), patch.object(build, "run") as run, self.assertRaises(InterruptedError):
+            build.main()
+        command = run.call_args.args
+        self.assertEqual(command[:2], ("swift", "build"))
+        return [flag for option, flag in zip(command, command[1:]) if option == "-Xswiftc"]
+
+    def test_the_packages_of_a_release_know_the_channel_and_those_of_a_debug_build_do_not(self):
+        for system in ("Linux", "Windows", "Darwin"):
+            with self.subTest(system=system):
+                self.assertIn("-DSTABLE", self.conditions(system, "release"))
+                self.assertNotIn("-DSTABLE", self.conditions(system, "debug"))
 
 
 if __name__ == "__main__":

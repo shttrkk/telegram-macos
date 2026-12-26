@@ -14,6 +14,7 @@ import LoomCore
 import LoomUI
 import LoomTelegram
 import LoomTelegramAPI
+import PlatformServices
 
 public final class AppearanceAssets: LoomBoundLibrary {
     private let id: String
@@ -429,7 +430,7 @@ public final class AppearanceAssets: LoomBoundLibrary {
         let nameColors = settingsPeerColorFacts(peer: myPeer, context: context, isDark: colors.isDark)
 
         #if BETA || STABLE || DEBUG
-        let dock = dockRecords(snapshot.dockIcons)
+        let dock = Platform.current.application.canChangeIcon ? dockRecords(snapshot.dockIcons) : []
         #else
         let dock: [Value] = []
         #endif

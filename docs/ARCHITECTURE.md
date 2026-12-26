@@ -82,7 +82,7 @@ The package has three layers above the engine. `CallRules` holds the decisions a
 - Keep feature code out of the hubs.
 - `*Share` products are for the share extension only.
 - Packages check exclusivity at run time and the app doesn't, so code moved into a package can trap on overlapping `inout` access.
-- `BETA`, `STABLE`, `ALPHA` and `APP_STORE` are false in packages in Xcode UI builds; only `buildbox/build-mac.sh` sets them.
+- `BETA`, `STABLE`, `ALPHA` and `APP_STORE` are false in packages in Xcode UI builds; only `buildbox/build-mac.sh` and, for a release build, `packages/TelegramHost/build.py` set them.
 - Release builds compile packages with `-Osize`; hot-path packages are listed in `buildbox/swift-optimization.xcconfig` to stay at `-O`.
 - App extensions such as `Peer.isForum` shadow TelegramCore members; in a package, call them through hooks.
 

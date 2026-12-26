@@ -46,7 +46,7 @@ ObjectPath=/org/telegram/loom/SearchProvider
 Version=2
 ```
 
-`Bundle.main` reads the version and the build number from an `Info.plist` next to the program: `CFBundleShortVersionString`, `CFBundleVersion` and `SOURCE`. `build.py` writes it with the values of the Mac app: a debug build is `DEBUG`, a release build `STABLE`.
+`Bundle.main` reads the version and the build number from an `Info.plist` next to the program: `CFBundleShortVersionString`, `CFBundleVersion` and `SOURCE`. `build.py` writes it with the values of the Mac app: a debug build is `DEBUG`, a release build `STABLE`. The packages are compiled with the same name, so `#if STABLE` holds in a release build as on the Mac.
 
 ## Build and run
 
