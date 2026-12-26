@@ -31,7 +31,7 @@ final class StartApp {
     private static let savingTime: TimeInterval = 2
     let window: PortableWindow
     private(set) var unopened: String?
-    private var waitingLink: String?
+    private var waitingLink: (link: String, receivedWhileLocked: Bool)?
     private let folder: StartFolder
     let warn: (String) -> Void
     private let language: AppLanguage
@@ -120,15 +120,15 @@ final class StartApp {
         shared.observeSettings()
         subscriptions.add(language.follow(shared.accountManager))
         followAppearance(isDark, scale)
-        folder.openLink = { [weak self] in self?.open(link: $0) }
+        folder.openLink = { [weak self] in self?.open(link: $0, receivedWhileLocked: $1) }
     }
 
-    private func open(link: String, receivedWhileLocked: Bool = false) {
+    private func open(link: String, receivedWhileLocked: Bool) {
         guard AppLinks.accepts(link) else { return }
         window.makeKeyAndOrderFront(nil)
         guard !shared.lock.deferUntilUnlock({ [weak self] in self?.open(link: link, receivedWhileLocked: true) }) else { return }
         if let context { return AppLinks.open(link, startsInteractively: receivedWhileLocked, in: context) }
-        waitingLink = signIn != nil && AppLinks.openSignedOut(link, accountManager: shared.accountManager) ? nil : link
+        waitingLink = signIn != nil && AppLinks.openSignedOut(link, accountManager: shared.accountManager) ? nil : (link, receivedWhileLocked)
     }
 
     func share(files: [URL]) {
@@ -143,9 +143,9 @@ final class StartApp {
     }
 
     private func openWaitingLink() {
-        guard let link = waitingLink else { return }
+        guard let (link, receivedWhileLocked) = waitingLink else { return }
         waitingLink = nil
-        open(link: link)
+        open(link: link, receivedWhileLocked: receivedWhileLocked)
     }
 
     private func followAppearance(_ fixed: Bool?, _ scale: Signal<CGFloat, NoError>) {

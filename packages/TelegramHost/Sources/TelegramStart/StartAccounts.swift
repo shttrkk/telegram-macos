@@ -24,7 +24,7 @@ final class StartFolder {
     let url: URL, key: AppEncryptionParameters, encryption: ValueBoxEncryptionParameters?
     let share: StartShare
     let crashFolder: String, previousCrash: CrashMarker?
-    var openLink: ((String) -> Void)? { didSet { received([]) } }
+    var openLink: ((_ link: String, _ whileLocked: Bool) -> Void)? { didSet { received([], whileLocked: encryption == nil) } }
     private var waiting: [String]
     private let hold: (lock: PlatformFileLock, listener: AnyObject?), secretsObservation = WalletSecrets.closeOnLock()
 
@@ -76,12 +76,12 @@ final class StartFolder {
         return true
     }
 
-    private func received(_ links: [String]) {
+    private func received(_ links: [String], whileLocked: Bool = false) {
         waiting += links
         guard let openLink else { return }
         let links = waiting
         waiting = []
-        links.forEach(openLink)
+        links.forEach { openLink($0, whileLocked) }
     }
 }
 

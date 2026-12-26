@@ -18,8 +18,10 @@ import XCTest
 class OfflineAccountsTestCase: XCTestCase {
     private final class SilentServer: NetworkEngineFactory, NetworkEngine, NetworkEngineSession, NetworkEngineRequestService {
         let kind: NetworkEngineKind = .rust
-        let datacenterId = 2
+        let datacenterId = 2, requests: Atomic<[String]>
         var requestService: NetworkEngineRequestService { self }
+
+        init(_ requests: Atomic<[String]>) { self.requests = requests }
 
         func makeEngine(context: MTContext) -> NetworkEngine { self }
         func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession { self }
@@ -28,19 +30,23 @@ class OfflineAccountsTestCase: XCTestCase {
         func awaitLaunchLead() {}
         func addUpdateSink(_ sink: NetworkEngineUpdateSink) {}
         func stop() {}
-        func add(_ request: NetworkEngineRequest) -> Disposable { EmptyDisposable }
+        func add(_ request: NetworkEngineRequest) -> Disposable {
+            _ = requests.modify { $0 + [request.metadata.description] }
+            return EmptyDisposable
+        }
     }
 
     static var loggers: [Logger] = []
 
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("several-accounts-" + UUID().uuidString)
+    let requests = Atomic<[String]>(value: [])
     var shared: StartShared!
 
     func offlineHost() -> OpenAccounts.Host {
         let encryption = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: .init(data: Data(repeating: 7, count: 32))!, salt: .init(data: Data(repeating: 9, count: 16))!)
         let network = NetworkInitializationArguments(apiId: 1, apiHash: "", languagesCategory: "macos", appVersion: "TelegramTests", voipMaxLayer: 92, voipVersions: [], appData: .single(nil),
                                                      externalRequestVerificationStream: .single([:]), externalRecaptchaRequestVerification: { _, _ in .complete() }, autolockDeadine: .single(nil),
-                                                     encryptionProvider: PortableEncryptionProvider(), deviceModelName: nil, useBetaFeatures: false, isICloudEnabled: false, networkEngineFactory: SilentServer())
+                                                     encryptionProvider: PortableEncryptionProvider(), deviceModelName: nil, useBetaFeatures: false, isICloudEnabled: false, networkEngineFactory: SilentServer(requests))
         let open = { [manager = shared.accountManager, root = folder.path] (entry: AccountEntry) in
             accountWithId(accountManager: manager, networkArguments: network, id: entry.id, encryptionParameters: encryption, supplementary: true, isSupportUser: false, rootPath: root,
                           beginWithTestingEnvironment: entry.isTesting, backupData: nil, auxiliaryMethods: telegramAccountAuxiliaryMethods)
