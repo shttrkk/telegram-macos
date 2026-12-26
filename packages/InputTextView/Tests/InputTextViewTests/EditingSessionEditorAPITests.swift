@@ -44,11 +44,6 @@ final class EditingSessionEditorAPITests: XCTestCase {
 
         session.isEditable = false
         XCTAssertFalse(session.isEditable)
-        session.isSelectable = false
-        XCTAssertFalse(session.isSelectable)
-        (session.layout.lineLimit, session.layout.truncatesTail) = (1, true)
-        XCTAssertEqual(session.layout.lineLimit, 1)
-        XCTAssertTrue(session.layout.truncatesTail)
         session.inputView.showsFocusRing = false
         XCTAssertFalse(session.inputView.showsFocusRing)
         session.inputView.appearance = .dark
@@ -56,9 +51,6 @@ final class EditingSessionEditorAPITests: XCTestCase {
         XCTAssertTrue(session.inputView.isDark)
         session.setEditorAccessibilityLabel("Caption")
         #if os(macOS)
-        let container = session.inputView.native.textLayout.container
-        XCTAssertEqual(container.maximumNumberOfLines, 1)
-        XCTAssertEqual(container.lineBreakMode, .byTruncatingTail)
         XCTAssertEqual(session.inputView.native.view.focusRingType, .none)
         XCTAssertEqual(session.inputView.native.view.appearance?.name, PlatformAppearance.dark.nsAppearance.name)
         XCTAssertEqual((session.responder as? NSView)?.accessibilityLabel(), "Caption")

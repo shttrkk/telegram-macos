@@ -102,8 +102,6 @@ public struct PlatformTextFragment: Equatable {
 public protocol PlatformTextLayout: AnyObject {
     var text: NSMutableAttributedString { get }
     var size: CGSize { get set }
-    var lineLimit: Int { get set }
-    var truncatesTail: Bool { get set }
     var linePadding: CGFloat { get set }
     var lineFragments: [(frame: CGRect, text: String)] { get }
     var usedRect: CGRect { get }
@@ -259,7 +257,6 @@ public protocol PlatformTextEditor: PlatformTextEditing {
     var selectionColor: PlatformColor { get set }
     var backgroundColor: PlatformColor { get set }
     var isEditable: Bool { get set }
-    var isSelectable: Bool { get set }
     var showsFocusRing: Bool { get set }
     var appearance: PlatformAppearance? { get set }
     var isDark: Bool { get }
@@ -277,6 +274,7 @@ public extension PlatformTextEditing {
 public extension PlatformTextEditor {
     var textStorage: NSMutableAttributedString { layout.text }
     var textContainerOrigin: CGPoint { CGPoint(x: textInset.width, y: textInset.height) }
+    func characterIndex(at point: CGPoint) -> Int { layout.index(at: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)) }
 }
 
 public protocol PlatformTextEditors: AnyObject {

@@ -58,14 +58,6 @@ public final class MacTextLayout: NSObject, PlatformTextLayout, NSLayoutManagerD
         get { container.size }
         set { container.size = newValue }
     }
-    public var lineLimit: Int {
-        get { container.maximumNumberOfLines }
-        set { container.maximumNumberOfLines = newValue }
-    }
-    public var truncatesTail: Bool {
-        get { container.lineBreakMode == .byTruncatingTail }
-        set { container.lineBreakMode = newValue ? .byTruncatingTail : .byWordWrapping }
-    }
     public var linePadding: CGFloat {
         get { container.lineFragmentPadding }
         set { container.lineFragmentPadding = newValue }
@@ -268,7 +260,6 @@ public final class MacTextEditor: HostedTextEditor, PlatformTextEditor {
     public var caretColor: PlatformColor { didSet { if editor.caretColor != caretColor.nsColor { editor.caretColor = caretColor.nsColor } } }
     public var selectionColor: PlatformColor { didSet { if editor.selectionColor != selectionColor.nsColor { editor.selectionColor = selectionColor.nsColor } } }
     public var backgroundColor = PlatformColor(NSColor.clear) { didSet { if editor.backgroundColor != backgroundColor.nsColor { editor.backgroundColor = backgroundColor.nsColor } } }
-    public var isSelectable = true
     public var showsFocusRing: Bool {
         get { view.focusRingType != .none }
         set { view.focusRingType = newValue ? .default : .none }
