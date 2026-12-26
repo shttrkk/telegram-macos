@@ -39,7 +39,7 @@ enum UpdateArchive {
         #if os(Windows)
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
         process.executableURL = URL(fileURLWithPath: system + "\\System32\\tar.exe")
-        process.arguments = ["-x", "-f", "../" + archive]
+        process.arguments = ["-x", "-f", "../../" + archive]
         process.standardInput = FileHandle.nullDevice
         #else
         process.executableURL = URL(fileURLWithPath: FileManager.default.isExecutableFile(atPath: "/usr/bin/tar") ? "/usr/bin/tar" : "/bin/tar")

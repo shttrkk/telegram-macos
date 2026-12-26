@@ -24,6 +24,10 @@ public struct PlatformSessionHandlers {
     public var close: (Int) -> Void = { _ in }
 
     public init() {}
+
+    public func session(_ configuration: URLSessionConfiguration) -> URLSession {
+        URLSession(configuration: configuration, delegate: SessionDelegate(self), delegateQueue: .main)
+    }
 }
 
 public protocol PlatformNetwork: AnyObject {
@@ -40,5 +44,38 @@ final class UnknownNetwork: PlatformNetwork {
         let watch = PlatformWatch(queue: queue, handler: handler)
         watch.refresh { $0(.unknown) }
         return watch
+    }
+}
+
+private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let handlers: PlatformSessionHandlers
+
+    init(_ handlers: PlatformSessionHandlers) { self.handlers = handlers }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(handlers.redirect(request))
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        completionHandler(handlers.respond(response) ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if !handlers.receive(data) { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { handlers.complete(error) }
+}
+
+@available(macOS 10.15, *)
+extension SessionDelegate: URLSessionWebSocketDelegate {
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        if (webSocketTask.response as? HTTPURLResponse)?.statusCode ?? 101 == 101 { handlers.open(webSocketTask.currentRequest) }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        handlers.close(closeCode.rawValue)
     }
 }

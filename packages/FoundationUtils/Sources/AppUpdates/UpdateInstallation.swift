@@ -88,8 +88,11 @@ public final class UpdateInstallation {
 
     func prepare(build: String, root: URL, files: [String]) throws {
         for file in files { try save(root.appendingPathComponent(file)) }
-        let current = Set(files), installed = read([String].self, installedFile) ?? []
-        try write(Journal(phase: .replacing, build: build, root: root.lastPathComponent, files: files.filter { $0 != program } + [program], leftovers: installed.filter { !current.contains($0) }), preparedFile)
+        let stage = root.deletingLastPathComponent().lastPathComponent, current = Set(files), installed = read([String].self, installedFile) ?? []
+        try write(Journal(phase: .replacing, build: build, root: stage + "/" + root.lastPathComponent, files: files.filter { $0 != program } + [program], leftovers: installed.filter { !current.contains($0) }), preparedFile)
+        for name in (try? manager.contentsOfDirectory(atPath: unpacked.path)) ?? [] where name != stage {
+            try? manager.removeItem(at: unpacked.appendingPathComponent(name))
+        }
     }
 
     private func move(_ source: URL, to target: URL) throws {
@@ -182,5 +185,7 @@ public final class UpdateInstallation {
         throw UpdateFailure.notReplaced
     }
 
-    private func hasStarted(_ build: String) -> Bool { (try? Data(contentsOf: startedFile)) == Data(build.utf8) }
+    private func hasStarted(_ build: String) -> Bool {
+        (try? Data(contentsOf: startedFile)) == Data(build.utf8) || PlatformFiles.kind(journalFile) == .missing
+    }
 }

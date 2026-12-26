@@ -37,6 +37,7 @@ public final class AppUpdater {
     }
 
     private func report(_ state: State) { DispatchQueue.main.async { [changed] in changed(state) } }
+    private func progress(_ state: State) { if ready == nil { report(state) } }
 
     private func end(_ state: State) {
         (isBusy, download) = (false, nil)
@@ -50,7 +51,7 @@ public final class AppUpdater {
             guard !isBusy else { return }
             guard installation.claim() else { return report(.failed(UpdateFailure.stillRunning.localizedDescription)) }
             isBusy = true
-            if ready == nil { report(.checking) }
+            progress(.checking)
             let read: (Result<Data, Error>) -> Void = { [weak self] result in
                 self?.queue.async { self?.receive(result) }
             }
@@ -81,7 +82,7 @@ public final class AppUpdater {
         guard manager.createFile(atPath: archive.path, contents: nil) else { throw UpdateFailure.notWritable }
         let file = try FileHandle(forWritingTo: archive)
         var received: Int64 = 0, failure: Error?
-        report(.downloading(item, received: 0))
+        progress(.downloading(item, received: 0))
         download = UpdateDownload(URLRequest(url: item.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60), limit: item.length, network: network, receive: { [weak self] data in
             self?.queue.async {
                 do { try file.write(contentsOf: data) } catch { failure = failure ?? error }
@@ -94,7 +95,7 @@ public final class AppUpdater {
                 guard let self else { return }
                 do {
                     if let error = error ?? failure { throw error }
-                    self.report(.preparing(item))
+                    self.progress(.preparing(item))
                     guard let file = UpdateArchive.openIntact(archive, item: item, publicKey: self.source.publicKey) else {
                         try? manager.removeItem(at: archive)
                         throw UpdateFailure.damagedArchive
@@ -109,18 +110,17 @@ public final class AppUpdater {
         let now = Date()
         guard now.timeIntervalSince(lastProgress) > 0.1 else { return }
         lastProgress = now
-        report(.downloading(item, received: received))
+        progress(.downloading(item, received: received))
     }
 
     private func unpack(_ item: UpdateItem, _ file: FileHandle) throws {
-        ready = nil
-        installation.discard()
+        let folder = installation.unpacked.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: installation.unpacked, withIntermediateDirectories: true)
-            let contents = try UpdateArchive.unpack(file, named: installation.archive.lastPathComponent, into: installation.unpacked, program: installation.program)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let contents = try UpdateArchive.unpack(file, named: installation.archive.lastPathComponent, into: folder, program: installation.program)
             try installation.prepare(build: item.build, root: contents.root, files: contents.files)
         } catch {
-            installation.discard()
+            if ready == nil { installation.discard() } else { try? FileManager.default.removeItem(at: folder) }
             throw error
         }
         ready = item

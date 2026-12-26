@@ -28,6 +28,7 @@ log("\(build) starts \(arguments.last ?? "")")
 switch behaviour {
 case "fails": exit(3)
 case "hangs": Thread.sleep(forTimeInterval: 600)
+case "no-marker": try? FileManager.default.createDirectory(at: folder.appendingPathComponent(".telegram-update/started"), withIntermediateDirectories: true)
 default: break
 }
 if !installation.claim() { log("\(build) waits for another copy") }
