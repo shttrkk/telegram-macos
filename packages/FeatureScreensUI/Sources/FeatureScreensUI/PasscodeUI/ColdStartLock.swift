@@ -28,6 +28,16 @@ extension PasscodeLockSession {
             confirmed()
         }, style: .alert.overlaid)
     }
+
+    func logOut(_ logout: Signal<Bool, NoError>, failed: String) {
+        lockModel.setVerifying(true)
+        _ = (logout |> deliverOnMainQueue).start(next: { [weak self] loggedOut in
+            if loggedOut { delay(0.2, closure: { [weak self] in self?.closeImpl() }) } else if let self {
+                self.lockModel.setVerifying(false)
+                self.ask(failed)
+            }
+        })
+    }
 }
 
 extension ColdStartLock: PasscodeLockSession {}
@@ -38,7 +48,6 @@ public final class ColdStartLock {
     var closeImpl: () -> Void = {}, dismissQuestion: (() -> Void)?
     private let verification = PasscodeVerification()
     private let deviceKeyRecovery = DeviceKeyRecovery(log: { Logger.shared.log("DeviceKeyRecovery", $0) })
-    private var verificationInProgress: Bool { verification.isInProgress }
     private let logoutImpl:() -> Signal<Bool, NoError>, checkNextValue: (String) -> AppEncryptionStatus
     private let retry: () -> AppEncryptionStatus, passcodeState: () -> AppPasscodeState, quit: () -> Void
     private let initialStatus: AppEncryptionStatus
@@ -96,13 +105,13 @@ public final class ColdStartLock {
         case .passcode:
             lockModel.setVerifying(false)
             lockModel.hideRecovery()
-            focus()
+            lockModel.focusInput()
         case .opening: lockModel.showRecovery(.opening)
-        case let .unavailable(status), let .unrecoverable(status): lockModel.showRecovery(recoveryReason(status))
+        case let .unavailable(status), let .unrecoverable(status): lockModel.showRecovery(Self.recoveryReason(status))
         }
     }
 
-    private func recoveryReason(_ status: AppEncryptionStatus) -> ColdStartLockModel.Recovery {
+    static func recoveryReason(_ status: AppEncryptionStatus) -> ColdStartLockModel.Recovery {
         switch status {
         case .deviceKeyUnavailable: return .deviceKeyUnavailable
         case .databaseUnavailable: return .databaseUnavailable
@@ -118,11 +127,11 @@ public final class ColdStartLock {
         guard !unlocked else { return }
         deviceKeyRecovery.cancel()
         pendingErase = erase
-        if !verificationInProgress { performVerification(retry, submittedPasscode: false) }
+        if !verification.isInProgress { performVerification(retry, submittedPasscode: false) }
     }
 
     private func performVerification(_ operation: @escaping () -> AppEncryptionStatus, submittedPasscode: Bool) {
-        guard !unlocked, !verificationInProgress else { return }
+        guard !unlocked, !verification.isInProgress else { return }
         lockModel.setVerifying(true)
         let passcodeState = self.passcodeState, recheck = pendingErase != nil
         verification.run({ () -> (AppEncryptionStatus, AppPasscodeState?) in
@@ -150,7 +159,6 @@ public final class ColdStartLock {
         deviceKeyRecovery.cancel()
         verification.cancel()
     }
-    private func focus() { lockModel.focusInput() }
     private func presentReset() {
         guard !unlocked else { return }
         let information: String
@@ -170,13 +178,7 @@ public final class ColdStartLock {
         guard !unlocked, self.screen?.window != nil else { return }
         Logger.shared.log("ColdStartLock", "erasing, passcode \(passcode.rawValue)")
         deviceKeyRecovery.cancel()
-        lockModel.setVerifying(true)
-        _ = (self.logoutImpl() |> deliverOnMainQueue).start(next: { [weak self] loggedOut in
-            if loggedOut { delay(0.2, closure: { [weak self] in self?.closeImpl() }) } else if let self {
-                self.lockModel.setVerifying(false)
-                self.ask(L.coldStart.passlockControllerEraseFailed)
-            }
-        })
+        logOut(logoutImpl(), failed: L.coldStart.passlockControllerEraseFailed)
     }
     deinit {
         deviceKeyRecovery.cancel()

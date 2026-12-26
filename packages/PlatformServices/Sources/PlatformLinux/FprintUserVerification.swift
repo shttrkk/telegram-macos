@@ -42,6 +42,8 @@ public final class FprintUserVerification: PlatformUserVerification {
 
     public var isAvailable: Bool { state.current?.isAvailable ?? true }
 
+    public func checkAvailability(_ completion: @escaping (Bool) -> Void) { state.refresh { [deliver] state in deliver { completion(state?.isAvailable ?? true) } } }
+
     public func verify(_ method: PlatformUserVerificationMethod, reason: String, completion: @escaping (Result<Void, PlatformUserVerificationError>) -> Void) -> PlatformObservation {
         let request = FprintRequest(bus: bus, schedule: schedule, deliver: deliver, completion: completion)
         guard method == .biometrics else {

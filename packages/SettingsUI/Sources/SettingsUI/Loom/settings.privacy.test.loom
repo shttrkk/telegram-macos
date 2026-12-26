@@ -27,6 +27,29 @@ test "the passkey and login email glyphs sit on a white plate drawn by the docum
     expect(platedIcons["icon.privacy.passkey"] == "theme:Icon_Passkey_Settings" && platedIcons["icon.privacy.loginEmail"] == "theme:Icon_PrivacySettings_Email")
 }
 
+test "passkeys are offered on Windows, on Linux and by the App Store app when the server allows them" {
+    set(info: ["channel": "portable"], data: ["loaded": true, "passkeyOptions": ["settingsDisplayPasskeys": true, "iosDisplayPasskeys": true]])
+    tap("passkeys")
+    expectCall("account.openPrivacy", args: ["passkeys"], count: 1)
+    set(info: ["channel": "AppStore"])
+    expect(element("passkeys").exists)
+    set(info: ["channel": "Stable"])
+    expect(!element("passkeys").exists)
+    set(info: ["channel": "portable"], data: ["loaded": true, "passkeyOptions": ["settingsDisplayPasskeys": false, "iosDisplayPasskeys": true]])
+    expect(!element("passkeys").exists)
+    set(data: ["loaded": true, "passkeyOptions": ["settingsDisplayPasskeys": true, "iosDisplayPasskeys": false]])
+    expect(!element("passkeys").exists)
+}
+
+test "only the App Store app leaves out the sensitive content switch" {
+    set(advanced: true, data: ["loaded": true, "canAdjustSensitiveContent": true])
+    expect(!element("sensitive").exists)
+    set(info: ["channel": "portable"])
+    expect(element("sensitive").exists)
+    set(info: nil)
+    expect(!element("sensitive").exists)
+}
+
 test "connected websites open the website sessions list" {
     set(data: ["loaded": true, "webSessions": true, "webSessionCount": 2])
     tap("webSessions")

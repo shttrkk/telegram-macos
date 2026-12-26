@@ -24,10 +24,16 @@ public final class PasscodeLock: PasscodeLockSession {
     private var started = false
     private var keyObserver: NSObjectProtocol?
     public init(_ accountManager: AccountManager<TelegramAccountManagerTypes>, useTouchId: Bool, logoutImpl:@escaping()->Signal<Bool, NoError>) {
-        (self.accountManager, self.useTouchId, self.logoutImpl) = (accountManager, useTouchId && Platform.current.userVerification.isAvailable, logoutImpl)
-        lockModel.isTouchIdVisible = self.useTouchId
+        (self.accountManager, self.useTouchId, self.logoutImpl) = (accountManager, useTouchId, logoutImpl)
+        lockModel.isTouchIdVisible = useTouchId && Platform.current.userVerification.isAvailable
+        checkTouchId()
     }
-    private func unlock() { lockModel.unlock() }
+    private func stopChecks() {
+        deviceKeyRecovery.cancel()
+        deviceKeyCheckDisposable.set(nil)
+        passcodeCheckGeneration &+= 1
+        legacyCheckDisposable.set(nil)
+    }
     private func checkDeviceKey(retrying: Bool = false, _ completion: @escaping (AppEncryptionStatus) -> Void) {
         passcodeCheckGeneration &+= 1
         let generation = passcodeCheckGeneration
@@ -37,20 +43,17 @@ public final class PasscodeLock: PasscodeLockSession {
             if retrying { encryption.retryAccess() }
             return encryption.status()
         }
-        let check = Signal<AppEncryptionStatus, NoError> { subscriber in
-            subscriber.putNext(operation())
-            subscriber.putCompletion()
-            return EmptyDisposable
-        } |> runOn(passcodeVerificationQueue) |> deliverOnMainQueue
+        let check: Signal<AppEncryptionStatus, NoError> = deferred { .single(operation()) } |> runOn(passcodeVerificationQueue) |> deliverOnMainQueue
         deviceKeyCheckDisposable.set(check.start(next: { [weak self] status in self?.applyDeviceKeyStatus(status, generation: generation, completion) }))
     }
 
     private func applyDeviceKeyStatus(_ status: AppEncryptionStatus, generation: UInt64, _ completion: @escaping (AppEncryptionStatus) -> Void) {
         guard passcodeCheckGeneration == generation else { return }
-        if self.deviceKeyRecovery.handle(status, retry: { [weak self] in
+        let retry = { [weak self] in
             guard let self, self.passcodeCheckGeneration == generation else { return }
             self.checkDeviceKey(retrying: true, completion)
-        }, waiting: { [weak self] in self?.lockModel.showRecovery(.waiting, retry: { [weak self] in self?.deviceKeyRecovery.retryNow() }) }) {
+        }
+        if self.deviceKeyRecovery.handle(status, retry: retry, waiting: { [weak self] in self?.lockModel.showRecovery(.waiting, retry: { [weak self] in self?.deviceKeyRecovery.retryNow() }) }) {
             if !self.deviceKeyRecovery.isWaiting {
                 self.lockModel.hideRecovery()
                 self.lockModel.setVerifying(true)
@@ -59,14 +62,8 @@ public final class PasscodeLock: PasscodeLockSession {
         }
         switch status {
         case .deviceKeyUnavailable: break
-        case .deviceKeyMissing: self.lockModel.showRecovery(.deviceKeyMissing)
-        case .deviceKeyMismatch: self.lockModel.showRecovery(.deviceKeyMismatch)
-        case .deviceKeyDamaged: self.lockModel.showRecovery(.deviceKeyDamaged)
-        case .damaged:
-            self.lockModel.showRecovery(.damaged, retry: { [weak self] in
-                guard let self, self.passcodeCheckGeneration == generation else { return }
-                self.checkDeviceKey(retrying: true, completion)
-            })
+        case .deviceKeyMissing, .deviceKeyMismatch, .deviceKeyDamaged: self.lockModel.showRecovery(ColdStartLock.recoveryReason(status))
+        case .damaged: self.lockModel.showRecovery(.damaged, retry: retry)
         default:
             self.lockModel.hideRecovery()
             self.lockModel.setVerifying(true)
@@ -80,11 +77,9 @@ public final class PasscodeLock: PasscodeLockSession {
         checkDeviceKey { [weak self] _ in self?.checkNextValue(passcode) }
     }
     private func completePasscodeUnlock(_ passcode: String, encryption: AppEncryptionParameters) {
-        deviceKeyRecovery.cancel()
-        passcodeCheckGeneration &+= 1
-        legacyCheckDisposable.set(nil)
+        stopChecks()
         PasscodeCredentialHooks.shared.passcodeUnlocked(passcode, encryption)
-        self.unlock()
+        lockModel.unlock()
     }
 
     private func checkNextValue(_ passcode: String) {
@@ -94,30 +89,20 @@ public final class PasscodeLock: PasscodeLockSession {
         guard passcode != AppEncryptionParameters.defaultKey() else { return self.lockModel.rejectPasscode() }
         let accountManager = self.accountManager
         let rootPath = accountManager.basePath.nsstring.deletingLastPathComponent
-        let verification = Signal<(AppEncryptionParameters, Bool), NoError> { subscriber in
+        let check = deferred { () -> Signal<(AppEncryptionParameters, PostboxAccessChallengeData?), NoError> in
             let appEncryption = AppEncryptionParameters(path: rootPath)
             appEncryption.applyPasscode(passcode)
-            subscriber.putNext((appEncryption, appEncryption.hasPasscode() && appEncryption.decrypt() != nil))
-            subscriber.putCompletion()
-            return EmptyDisposable
-        } |> runOn(passcodeVerificationQueue)
-        let check = verification |> mapToSignal { appEncryption, verified -> Signal<(AppEncryptionParameters, PostboxAccessChallengeData?), NoError> in
-            if verified { return .single((appEncryption, nil)) }
+            if appEncryption.hasPasscode(), appEncryption.decrypt() != nil { return .single((appEncryption, nil)) }
             return accountManager.transaction { $0.getAccessChallengeData() } |> take(1) |> map { (appEncryption, $0) }
-        } |> deliverOn(passcodeVerificationQueue) |> map { appEncryption, challenge in
+        } |> runOn(passcodeVerificationQueue) |> deliverOn(passcodeVerificationQueue) |> map { appEncryption, challenge in
             let legacyResult = challenge.map { unlockLegacyPasscode(passcode, challenge: $0, encryption: appEncryption) }
             let status: AppEncryptionStatus? = if case .rejected? = legacyResult { appEncryption.status() } else { nil }
             return (appEncryption, challenge, legacyResult, status)
         } |> deliverOnMainQueue
         legacyCheckDisposable.set(check.start(next: { [weak self] appEncryption, challenge, legacyResult, status in
             guard let self, self.passcodeCheckGeneration == generation else { return }
-            if let status {
-                switch status {
-                case .deviceKeyUnavailable, .deviceKeyMissing, .deviceKeyMismatch, .deviceKeyDamaged, .damaged:
-                    self.applyDeviceKeyStatus(status, generation: generation) { [weak self] _ in self?.checkNextValue(passcode) }
-                    return
-                default: break
-                }
+            if let status, [.deviceKeyUnavailable, .deviceKeyMissing, .deviceKeyMismatch, .deviceKeyDamaged, .damaged].contains(status) {
+                return self.applyDeviceKeyStatus(status, generation: generation) { [weak self] _ in self?.checkNextValue(passcode) }
             }
             guard let challenge, let legacyResult else { return self.completePasscodeUnlock(passcode, encryption: appEncryption) }
             switch legacyResult {
@@ -135,21 +120,21 @@ public final class PasscodeLock: PasscodeLockSession {
     func callTouchId(tryAnotherWay: Bool = false) {
         verification = Platform.current.userVerification.verify(tryAnotherWay ? .deviceOwner : .biometrics, reason: L.passcode.unlockTouchIdReason) { [weak self] result in
             guard let self else { return }
-            guard case .success = result else {
-                if !tryAnotherWay { self.callTouchId(tryAnotherWay: true) } else { self.lockModel.isTouchIdVisible = Platform.current.userVerification.isAvailable }
-                return
-            }
-            self.deviceKeyRecovery.cancel()
-            self.passcodeCheckGeneration &+= 1
-            self.legacyCheckDisposable.set(nil)
-            self.unlock()
+            if case .success = result {
+                self.stopChecks()
+                self.lockModel.unlock()
+            } else if tryAnotherWay { self.checkTouchId() } else { self.callTouchId(tryAnotherWay: true) }
         }
     }
 
-    func windowDidBecomeKey() {
-        if Platform.current.application.isActive, useTouchId, !touchIdCalled {
-            callTouchId()
-            touchIdCalled = true
+    func checkTouchId(asks: Bool = false) {
+        guard useTouchId else { return }
+        Platform.current.userVerification.checkAvailability { [weak self] isAvailable in
+            guard let self else { return }
+            self.lockModel.isTouchIdVisible = isAvailable
+            guard asks, isAvailable, !self.touchIdCalled, self.keyObserver != nil, Platform.current.application.isActive else { return }
+            self.callTouchId()
+            self.touchIdCalled = true
         }
     }
     private func stopTouchIdObserver() {
@@ -158,10 +143,7 @@ public final class PasscodeLock: PasscodeLockSession {
     }
     func disappear() {
         dismissQuestion?()
-        deviceKeyRecovery.cancel()
-        deviceKeyCheckDisposable.set(nil)
-        passcodeCheckGeneration &+= 1
-        legacyCheckDisposable.set(nil)
+        stopChecks()
         stopTouchIdObserver()
     }
 
@@ -170,23 +152,14 @@ public final class PasscodeLock: PasscodeLockSession {
         started = true
         keyObserver = NotificationCenter.default.addObserver(forName: Platform.current.application.notification(.windowDidBecomeKey), object: nil, queue: .main, using: { [weak self] notification in
             guard let self, let window = self.screen?.window, notification.object as? PlatformWindow === window else { return }
-            self.windowDidBecomeKey()
+            self.checkTouchId(asks: true)
         })
         lockModel.logoutImpl = { [weak self] in
             self?.ask(L.passcode.lockControllerEraseConfirmation, erase: L.passcode.lockControllerLogOutAndErase) { [weak self] in
                 guard let self else { return }
-                self.deviceKeyRecovery.cancel()
-                self.deviceKeyCheckDisposable.set(nil)
-                self.passcodeCheckGeneration &+= 1
-                self.legacyCheckDisposable.set(nil)
+                self.stopChecks()
                 self.lockModel.setVerifying(false)
-                self.lockModel.setVerifying(true)
-                _ = (self.logoutImpl() |> deliverOnMainQueue).start(next: { [weak self] loggedOut in
-                    if loggedOut { delay(0.2, closure: { [weak self] in self?.closeImpl() }) } else if let self {
-                        self.lockModel.setVerifying(false)
-                        self.ask(L.passcode.lockControllerEraseFailed)
-                    }
-                })
+                self.logOut(self.logoutImpl(), failed: L.passcode.lockControllerEraseFailed)
             }
         }
         lockModel.touchIdImpl = { [weak self] in self?.callTouchId() }

@@ -1,10 +1,10 @@
 {
   "height": 2048,
   "state": {
+    "info": {"channel": "AppStore"},
     "data": {
       "loaded": true,
       "twoStepSet": true,
-      "appStore": true,
       "passkeyOptions": {
         "settingsDisplayPasskeys": true,
         "iosDisplayPasskeys": true,
@@ -77,7 +77,6 @@
       "state": {
         "data": {
           "loaded": false,
-          "appStore": true,
           "webSessions": false,
           "secretPreview": null,
           "emailPattern": null,
@@ -92,10 +91,10 @@
     "web-only": {
       "theme": "dark",
       "state": {
+        "info": {"channel": "Stable"},
         "data": {
           "loaded": true,
           "twoStepSet": false,
-          "appStore": false,
           "passkeyOptions": {
             "settingsDisplayPasskeys": true,
             "iosDisplayPasskeys": true,
@@ -170,10 +169,10 @@
     },
     "secret-only": {
       "state": {
+        "info": {"channel": "Stable"},
         "data": {
           "loaded": true,
           "twoStepSet": true,
-          "appStore": false,
           "passkeyOptions": {
             "settingsDisplayPasskeys": true,
             "iosDisplayPasskeys": true,
@@ -247,7 +246,6 @@
         "data": {
           "loaded": true,
           "twoStepSet": true,
-          "appStore": true,
           "passkeyOptions": {
             "settingsDisplayPasskeys": true,
             "iosDisplayPasskeys": true,

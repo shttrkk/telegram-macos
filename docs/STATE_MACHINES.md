@@ -2375,9 +2375,9 @@ Regression coverage: `AgentHarnessAppTests/KeepMacAwakeTests.swift` covers defau
 #### APP-B2. `passcodeLock` latches `true` with no lock UI (logout from the lock screen, or a lock trigger while no account is logged in)
 - **Impact: Medium** — after logging back in during the same run: the account never reports online (presence), every notification is redacted ("locked" preview, no sender/reply), Cmd+L and auto-lock are inert, the status-bar lock state is stuck, and `PasscodeSession.setApplicationAvailable(false)` stays set (resource-scoped wallet passcode sessions unavailable). Fixed only by a relaunch.
 - **Confidence: CONFIRMED** (both paths traced)
-- **Status: FIXED.** The lock pipeline now maps the lock screens' results through `passcodeLockIsActive(unlockedByWindow:loggedOut:)` (`Portable/PasscodeLockState.swift`):
+- **Status: FIXED.** The lock pipeline now maps the lock screens' results through `passcodeLockIsActive(unlockedByWindow:)` (`Portable/PasscodeLockState.swift`):
   - With no window to put a lock screen on, it reports unlocked; the first emission is also `false` then, so nothing flickers.
-  - Logging out from a lock screen sets a `loggedOut` promise when the logout completes, which releases the lock and closes the lockers.
+  - Logging out from a lock screen erases the accounts and starts the app again (`AppLock.startOver`), so no lock is left behind.
 
   Regression tests: `PasscodeLockStateTests`. The wiring in `AppLock` has no unit test.
   - A window whose Loom lock screen can't be built (`PasscodeLockController(...)` returns nil) is not a window without a lock: it appends `.single(false)`, so the app stays locked with that window hidden rather than unlocking (source check in `PasscodeLockFlowTests`).

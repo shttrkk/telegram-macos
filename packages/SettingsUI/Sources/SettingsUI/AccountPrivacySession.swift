@@ -140,11 +140,7 @@ public final class AccountPrivacySession: LoomBoundLibrary {
         return combineLatest(queue: .mainQueue(), contentConfiguration, appearanceSignal, privacySettings.get(), webSessions, account, sessions)
         |> map { content, _, privacy, webSessions, account, sessions -> Value in
             let (recentPeers, twoStep, passcode, blocked, loginEmail, passkeys) = account
-            let hasPasscode: Bool
-            switch passcode.data {
-            case .none: hasPasscode = false
-            default: hasPasscode = context.sharedContext.appEncryptionValue.hasPasscode()
-            }
+            let hasPasscode = passcode.data != .none && context.sharedContext.appEncryptionValue.hasPasscode()
             return Self.record(loaded: true, context: context, content: content, privacy: privacy, webSessions: webSessions, recentPeers: recentPeers, twoStep: twoStep, hasPasscode: hasPasscode, blocked: blocked, loginEmail: loginEmail, passkeys: passkeys, passkeyOptions: passkeyOptions, sessions: sessions)
         }
     }
@@ -159,15 +155,9 @@ public final class AccountPrivacySession: LoomBoundLibrary {
         case .disabled: false
         case .peers: true
         }
-        #if APP_STORE
-        let appStore = true
-        #else
-        let appStore = false
-        #endif
         return .record([
             "loaded": .bool(loaded),
             "twoStepSet": twoStepSet,
-            "appStore": .bool(appStore),
             "passkeyOptions": passkeyOptions,
             "security": (try? LoomValueEncoder.encode(SecuritySummary(sessions: sessions, firstPasskeyName: passkeys?.first?.name))) ?? .null,
             "passkeyCount": passkeys.map { .int($0.count) } ?? .null,

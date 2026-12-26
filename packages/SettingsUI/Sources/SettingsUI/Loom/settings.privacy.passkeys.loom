@@ -12,6 +12,7 @@ meta confirmLayout = "fullHeader"
 requires account
 
 import account
+import app
 import dates from "telegram:dates"
 import passkeys
 import ui
@@ -23,6 +24,7 @@ state createAttempt = 0
 state creation = nil from passkeys.create(createAttempt)
 state deleteCandidate = ""
 state limitConfig = nil from account.config("passkeys_account_passkeys_max")
+state info = nil from app.info()
 state busy = ""
 state closed = false
 
@@ -85,6 +87,11 @@ on close() {
     ui.done()
 }
 
+func benefits() = [["image": "icon.auctionTopBidders", "title": l10n("Passkeys.CreateOption.Title"), "text": l10n("Passkeys.CreateOption.Text")]] + (info.channel == "portable" ? [] : [
+    ["image": "icon.auctionBidCarryover", "title": l10n("Passkeys.TouchIDOption.Title"), "text": l10n("Passkeys.TouchIDOption.Text")],
+    ["image": "icon.auctionMissedBidders", "title": l10n("Passkeys.KeychainOption.Title"), "text": l10n("Passkeys.KeychainOption.Text")]
+])
+
 component PasskeyRow(item, separator, pending = false) {
     ZStack(alignment: .bottom) {
         HStack(spacing: 10) {
@@ -112,11 +119,7 @@ FillScreen {
                 VStack(spacing: 20, alignment: .center) {
                     Media("lottie:keychain").frame(width: 100, height: 100).accessibility(role: "none")
                     RichLabel(spans: [["text": l10n("Passkeys.ProtectAccount") + "\n"], ["text": l10n("Passkeys.Description"), "role": "detail", "tone": "secondary"]], role: .leadMedium).textAlign(.center)
-                    OptionsList(options: [
-                        ["image": "icon.auctionTopBidders", "title": l10n("Passkeys.CreateOption.Title"), "text": l10n("Passkeys.CreateOption.Text")],
-                        ["image": "icon.auctionBidCarryover", "title": l10n("Passkeys.TouchIDOption.Title"), "text": l10n("Passkeys.TouchIDOption.Text")],
-                        ["image": "icon.auctionMissedBidders", "title": l10n("Passkeys.KeychainOption.Title"), "text": l10n("Passkeys.KeychainOption.Text")]
-                    ])
+                    OptionsList(options: benefits())
                 }.pixelCenter("round").padding(h: pageInset, bottom: 20).fillWidth()
             } else {
                 StickerHeaderContent(source: "lottie:keychain", size: 80, bottom: 10) {

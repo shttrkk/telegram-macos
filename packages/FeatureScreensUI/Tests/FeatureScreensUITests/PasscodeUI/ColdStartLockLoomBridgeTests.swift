@@ -4,6 +4,7 @@ import XCTest
 @testable import LoomCore
 import LoomCompiler
 import LoomTelegram
+import PlatformServices
 import TelegramCore
 @testable import InputDataUI
 @_spi(LoomDesktop) import LoomUI
@@ -264,6 +265,34 @@ final class ColdStartLockLoomBridgeTests: XCTestCase {
         XCTAssertEqual(asked, 1)
         fixture.showRecovery(retry: false)
         XCTAssertNil(fixture.find("touchId"))
+    }
+
+    func testTheAppLockFollowsALateAnswerOfTheSystemAndAsksOnceOnTheScreen() throws {
+        let platform = Platform.current, windows = HeadlessWindows(), folder = NSTemporaryDirectory() + UUID().uuidString
+        Platform.install(Platform.headless(windows: windows))
+        defer { Platform.install(platform); try? FileManager.default.removeItem(atPath: folder) }
+        let system = try XCTUnwrap(Platform.current.userVerification as? HeadlessUserVerification)
+        initializeAccountManagement()
+        let accounts = AccountManager<TelegramAccountManagerTypes>(basePath: folder, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true,
+                                                                   accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { data, _ in data }, finishInitialization: {}))
+        let open = { PasscodeLock(accounts, useTouchId: $0, logoutImpl: { .single(false) }) }
+        let locks = [true, false, true].map(open)
+        var unlocked = 0
+        locks.forEach { $0.start(); $0.lockModel.onEvent = { _ in unlocked += 1 } }
+        locks[2].disappear()
+        system.results[.biometrics] = .success(())
+        for (asks, isActive, isAvailable, expected) in [(false, true, true, 0), (true, false, true, 0), (true, true, false, 0), (true, true, true, 1), (true, true, true, 1)] {
+            (windows.applicationIsActive, system.biometry) = (isActive, PlatformBiometry(kind: nil, isAvailable: isAvailable))
+            if asks { locks.forEach { $0.checkTouchId(asks: true) } }
+            (0..<2).forEach { _ in drainMainQueue() }
+            XCTAssertEqual(locks.map(\.lockModel.isTouchIdVisible), [isAvailable, false, isAvailable])
+            XCTAssertEqual(unlocked, expected)
+        }
+        XCTAssertEqual([true, false].map(open).map(\.lockModel.isTouchIdVisible), [true, false])
+        (system.biometry, system.results) = (.none, [:])
+        locks[0].callTouchId()
+        (0..<3).forEach { _ in drainMainQueue() }
+        XCTAssertFalse(locks[0].lockModel.isTouchIdVisible)
     }
 
     func testTheLogOutLinkStaysOverTheRecoveryPanelInAppLock() throws {

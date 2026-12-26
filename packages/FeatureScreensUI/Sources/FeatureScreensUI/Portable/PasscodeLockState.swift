@@ -1,13 +1,9 @@
-public func passcodeLockIsActive(unlockedByWindow: [Bool], loggedOut: Bool) -> Bool {
-    if loggedOut || unlockedByWindow.isEmpty { return false }
-    return !unlockedByWindow.contains(true)
-}
+public func passcodeLockIsActive(unlockedByWindow: [Bool]) -> Bool { !unlockedByWindow.isEmpty && !unlockedByWindow.contains(true) }
 
 public final class PasscodeLockDeferral {
     private var isLocked: Bool = false
     private var pendingAction: (() -> Void)?
-    public init() {
-    }
+    public init() {}
 
     public func deferWhileLocked(_ action: @escaping () -> Void) -> Bool {
         guard self.isLocked else { return false }

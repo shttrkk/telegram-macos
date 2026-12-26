@@ -37,3 +37,10 @@ test "a pending registration cannot resume after closing" {
     expectCall("ui.info", count: 0)
     expectCall("ui.done", count: 1)
 }
+
+test "only a Mac names Touch ID and iCloud Keychain" {
+    scenario("empty")
+    expect(count(benefits()) == 3)
+    set(info: ["channel": "portable"])
+    expect(count(benefits()) == 1)
+}

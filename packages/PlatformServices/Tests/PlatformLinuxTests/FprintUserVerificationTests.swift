@@ -317,10 +317,15 @@ final class FprintUserVerificationTests: XCTestCase {
         XCTAssertFalse(verification.isAvailable)
         bus.device = nil
         XCTAssertEqual(verification.biometry, .none)
+        var answers: [Bool] = []
+        verification.checkAvailability { answers.append($0) }
         bus.holdsDevice = true
         XCTAssertEqual(verification.biometry, .none)
-        _ = verification.biometry
+        verification.checkAvailability { answers.append($0) }
         XCTAssertEqual(bus.deviceReplies.count, 1)
+        bus.fingers = ["left-thumb"]
+        bus.deviceReplies.removeFirst()("reader")
+        XCTAssertEqual(answers, [false, true])
     }
 
     func testCancellingReleasesCompletionOutsideTheLock() {

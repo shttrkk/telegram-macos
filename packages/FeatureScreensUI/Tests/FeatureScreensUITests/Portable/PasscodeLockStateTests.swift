@@ -3,16 +3,12 @@ import XCTest
 
 final class PasscodeLockStateTests: XCTestCase {
     func testLockWithNoWindowToShowItOnDoesNotLock() {
-        XCTAssertFalse(passcodeLockIsActive(unlockedByWindow: [], loggedOut: false))
+        XCTAssertFalse(passcodeLockIsActive(unlockedByWindow: []))
     }
 
     func testLockStaysUntilAWindowIsUnlocked() {
-        XCTAssertTrue(passcodeLockIsActive(unlockedByWindow: [false, false], loggedOut: false))
-        XCTAssertFalse(passcodeLockIsActive(unlockedByWindow: [false, true], loggedOut: false))
-    }
-
-    func testLoggingOutFromTheLockScreenReleasesTheLock() {
-        XCTAssertFalse(passcodeLockIsActive(unlockedByWindow: [false], loggedOut: true))
+        XCTAssertTrue(passcodeLockIsActive(unlockedByWindow: [false, false]))
+        XCTAssertFalse(passcodeLockIsActive(unlockedByWindow: [false, true]))
     }
 }
 

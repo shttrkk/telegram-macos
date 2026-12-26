@@ -33,11 +33,13 @@ public struct WindowsHelloState: Equatable, Sendable {
         self.enrolled = enrolled
     }
 
+    var isAvailable: Bool { availability == WindowsHelloAvailability.available.rawValue }
+
     var biometry: PlatformBiometry {
         let usable = present.intersection(enrolled).intersection(.all)
         let factors = usable.isEmpty ? present : usable
         let kind: PlatformBiometryKind? = factors.contains(.face) ? .face : factors.contains(.fingerprint) ? .fingerprint : nil
-        return PlatformBiometry(kind: kind, isAvailable: !usable.isEmpty && availability == WindowsHelloAvailability.available.rawValue)
+        return PlatformBiometry(kind: kind, isAvailable: !usable.isEmpty && isAvailable)
     }
 }
 
@@ -60,7 +62,9 @@ public final class WindowsUserVerification: PlatformUserVerification {
 
     public var biometry: PlatformBiometry { state.current?.biometry ?? .none }
 
-    public var isAvailable: Bool { state.current.map { $0.availability == WindowsHelloAvailability.available.rawValue } ?? true }
+    public var isAvailable: Bool { state.current?.isAvailable ?? true }
+
+    public func checkAvailability(_ completion: @escaping (Bool) -> Void) { state.refresh { [onMain] state in onMain { completion(state?.isAvailable ?? true) } } }
 
     public func verify(_ method: PlatformUserVerificationMethod, reason: String, completion: @escaping (Result<Void, PlatformUserVerificationError>) -> Void) -> PlatformObservation {
         let message = String(String.UnicodeScalarView(reason.unicodeScalars.filter { $0.value != 0 }))

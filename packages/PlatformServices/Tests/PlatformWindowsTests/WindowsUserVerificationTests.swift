@@ -87,18 +87,23 @@ final class WindowsUserVerificationTests: XCTestCase {
         host.stateReplies.removeFirst()(host.state)
         for (availability, expected) in [(0, true), (1, false), (2, false), (3, false), (4, false), (9, false)] as [(Int32, Bool)] {
             host.state = WindowsHelloState(availability: availability, present: [], enrolled: [])
-            _ = verification.isAvailable
-            XCTAssertEqual(verification.isAvailable, expected, "\(availability)")
+            var answers: [Bool] = []
+            verification.checkAvailability { answers.append($0) }
+            XCTAssertEqual(answers + [verification.isAvailable], [expected, expected], "\(availability)")
             XCTAssertEqual(verification.biometry, .none)
         }
     }
 
-    func testBiometryIsReadOnceAtATime() {
+    func testTheStateIsReadOnceAtATimeAndTheAnswerReachesEveryoneWhoAsked() {
+        var answers: [Bool] = []
         host.holdsState = true
         XCTAssertEqual(verification.biometry, .none)
         XCTAssertEqual(verification.biometry, .none)
+        (0..<2).forEach { _ in verification.checkAvailability { answers.append($0) } }
         XCTAssertEqual(host.stateReplies.count, 1)
+        XCTAssertEqual(answers, [])
         host.stateReplies.removeFirst()(host.state)
+        XCTAssertEqual(answers, [true, true])
         XCTAssertEqual(verification.biometry, PlatformBiometry(kind: .fingerprint, isAvailable: true))
         XCTAssertEqual(host.stateReplies.count, 1)
     }

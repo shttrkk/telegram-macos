@@ -21,6 +21,7 @@ state archiveAvailable = false from account.config("autoarchive_setting_availabl
 state premium = false from account.isPremium()
 state archiveTouched = false
 state locale = nil from app.locale()
+state info = nil from app.info()
 state focus = ""
 state busy = ""
 state secretChoice = nil
@@ -70,7 +71,7 @@ func blockedValue() = groupedSecurity
     : (data.blocked > 0 ? l10n("PrivacyAndSecurity.BlockedUsers", "\(data.blocked)") : "")
 func sessionsValue() = data.security.sessions > 0 ? str(data.security.sessions) : ""
 func twoStepValue() = data.twoStepSet == nil ? "" : onOff(data.twoStepSet)
-func showPasskeys() = data.loaded && data.appStore && data.passkeyOptions.settingsDisplayPasskeys
+func showPasskeys() = data.loaded && contains(["AppStore", "portable"], info.channel) && data.passkeyOptions.settingsDisplayPasskeys
     && (data.passkeyOptions.iosDisplayPasskeys || data.passkeyOptions.dev == 1)
 func showEmail() = data.emailPattern != nil || data.phonePrefix == "7" || data.languageCode == "ru" || data.debug
 func hasEmail() = data.emailPattern != nil && !contains(data.emailPattern, " ")
@@ -304,7 +305,7 @@ PrivacyPage(sections: [
     contactsSection(!groupedSecurity),
     ["header": l10n("PrivacySettings.DeleteAccountHeader"), "tight": true, "footer": groupedSecurity ? nil : l10n("PrivacySettings.DeleteAccountDescription"), "rows": [["kind": "accountTimeout", "id": "accountTimeout"]]],
     ["hidden": showAdvanced(), "rows": [["kind": "action", "id": "advanced", "title": l10n("AccountSettings.Advanced")]]],
-    ["hidden": !showAdvanced() || !(!data.appStore && data.canAdjustSensitiveContent), "header": l10n("PrivacyAndSecurity.SensitiveHeader"), "tight": true, "footer": l10n("PrivacyAndSecurity.SensitiveDesc"), "rows": [
+    ["hidden": !showAdvanced() || !(info != nil && info.channel != "AppStore" && data.canAdjustSensitiveContent), "header": l10n("PrivacyAndSecurity.SensitiveHeader"), "tight": true, "footer": l10n("PrivacyAndSecurity.SensitiveDesc"), "rows": [
         ["kind": "switch", "id": "sensitive", "title": l10n("PrivacyAndSecurity.SensitiveText"), "on": sensitiveOn(), "controlled": true]]],
     contactsSection(groupedSecurity),
     ["hidden": !showAdvanced(), "header": l10n("PrivacyAndSecurity.ClearCloudDraftsHeader"), "tight": true, "rows": [
