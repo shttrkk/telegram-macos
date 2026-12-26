@@ -7,7 +7,7 @@ public enum ProfileDataFormat {
 }
 
 public enum ProfileDataAccess: Equatable {
-    case allowed
+    case allowed, unreadable
     case newerFormat(Int)
 }
 
@@ -23,22 +23,22 @@ private func profileDataFormatFile(_ rootPath: String) -> URL {
     return URL(fileURLWithPath: rootPath, isDirectory: true).appendingPathComponent(ProfileDataFormat.markerName, isDirectory: false)
 }
 
-public func readProfileDataFormat(rootPath: String) -> Int? {
-    return PlatformFiles.contents(profileDataFormatFile(rootPath), maximumLength: 64).flatMap { String(bytes: $0, encoding: .utf8) }.flatMap(parseProfileDataFormat)
+public func readProfileDataFormat(rootPath: String) throws -> Int? {
+    return try PlatformFiles.bytes(of: profileDataFormatFile(rootPath), maximumLength: 64).flatMap { String(bytes: $0, encoding: .utf8) }.flatMap(parseProfileDataFormat)
 }
 
 public func profileDataAccess(rootPath: String, supported: Int = ProfileDataFormat.current) -> ProfileDataAccess {
-    guard let recorded = readProfileDataFormat(rootPath: rootPath), recorded > supported else {
-        return .allowed
+    guard let recorded = try? readProfileDataFormat(rootPath: rootPath) ?? 0 else {
+        return .unreadable
     }
-    return .newerFormat(recorded)
+    return recorded > supported ? .newerFormat(recorded) : .allowed
 }
 
 public func recordProfileDataFormat(rootPath: String, format: Int = ProfileDataFormat.current) -> Bool {
-    guard format > 0 else {
+    guard format > 0, let recorded = try? readProfileDataFormat(rootPath: rootPath) ?? 0 else {
         return false
     }
-    if let current = readProfileDataFormat(rootPath: rootPath), current >= format {
+    if recorded >= format {
         return true
     }
     let file = profileDataFormatFile(rootPath)
@@ -46,14 +46,10 @@ public func recordProfileDataFormat(rootPath: String, format: Int = ProfileDataF
     guard PlatformFiles.create(staging, with: [UInt8]("\(format)\n".utf8)) else {
         return false
     }
-    if let current = readProfileDataFormat(rootPath: rootPath), current >= format {
-        PlatformFiles.remove(staging)
-        return true
-    }
-    guard PlatformFiles.move(staging, over: file) else {
-        PlatformFiles.remove(staging)
+    defer { PlatformFiles.remove(staging) }
+    guard let latest = try? readProfileDataFormat(rootPath: rootPath) ?? 0, latest >= format || PlatformFiles.move(staging, over: file) else {
         return false
     }
     _ = PlatformFiles.synchronize(file.deletingLastPathComponent())
-    return (readProfileDataFormat(rootPath: rootPath) ?? 0) >= format
+    return ((try? readProfileDataFormat(rootPath: rootPath)) ?? 0) >= format
 }

@@ -2,6 +2,7 @@ import BuildConfig
 import FeatureScreensUI
 import Foundation
 import InputDataUI
+import LoomCore
 import LoomSignalBridge
 import LoomUI
 import PlatformServices
@@ -9,13 +10,12 @@ import TelegramCore
 @testable import TelegramStart
 import XCTest
 
-final class StartRecoveryTests: XCTestCase {
+final class StartRecoveryTests: FolderTestCase {
     private static var started: [(TelegramStart, Logger)] = []
-    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("recovery-" + UUID().uuidString)
     private var warnings: [String] = []
     private var marker: URL { root.appendingPathComponent("crashhandler-signal") }
 
-    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+    override func tearDownWithError() throws { try? super.tearDownWithError() }
 
     private func start(own: Bool = true, seconds: Int = 3) throws -> TelegramStart {
         let signal = own ? marker : root.appendingPathComponent("temp/app/crashhandler-signal")
@@ -82,6 +82,22 @@ final class StartRecoveryTests: XCTestCase {
         XCTAssertNil(start.recovery)
         XCTAssertNotNil(start.app)
         XCTAssertTrue(warnings.contains { $0.contains("signal 11 after 15.0 s") }, "\(warnings)")
+    }
+
+    func testAFullDiskIsSaidAndTheAccountsOpenOnceThereIsRoom() throws {
+        let window = PortableWindow(size: TelegramStart.size), folder = try StartFolder(root, warn: { _ in })
+        defer { LoomModals.closeAll(in: window) }
+        var opened = 0
+        let lock = StartLock(folder, window: window, isDark: false, warn: { XCTFail($0) }, opened: { _ in opened += 1 })
+        lock.hasRoom = { _ in false }
+        lock.start()
+        let page = try XCTUnwrap(LoomModals.controllers(in: window).compactMap { ($0 as? LoomScreenModal)?.screen }.first)
+        XCTAssertEqual(page.screenId, "passcode.coldstart")
+        XCTAssertTrue(wait { if case let .record(lock)? = page.loomView?.runtime.value(of: "lock") { lock["recovery"] == "databaseUnavailable" } else { false } })
+        XCTAssertEqual(opened, 0)
+        lock.hasRoom = { _ in true }
+        page.onEvent?("command", ["retry"])
+        XCTAssertTrue(wait { opened == 1 })
     }
 
     func testABlockedWebsiteIsExplainedBeforeAnAccountIsOpen() throws {

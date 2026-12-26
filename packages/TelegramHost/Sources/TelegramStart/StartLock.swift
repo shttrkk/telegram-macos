@@ -18,6 +18,7 @@ final class StartLock {
     private let folder: StartFolder, window: PortableWindow, isDark: Bool?, warn: (String) -> Void, opened: (ValueBoxEncryptionParameters) -> Void
     private var modal: ModalPresentable?, progress: DatabaseUpgradeOverlay?, environment: LoomUIEnvironment?
     private let quitting: NSObjectProtocol
+    var hasRoom = { profileStorageAcceptsWrites(rootPath: $0) }
 
     @discardableResult static func connect(_ window: PortableWindow, isDark: Bool?) -> LoomUIEnvironment {
         StartTheme.install()
@@ -43,7 +44,7 @@ final class StartLock {
 
     func start() {
         var starting = true
-        let flow = ColdStartLaunchFlow(encryption: folder.key, openAccountsMetadata: { .ok }, launch: { [self] unlocked in
+        let flow = ColdStartLaunchFlow(encryption: folder.key, openAccountsMetadata: { [self] in hasRoom(folder.url.path) ? .ok : .databaseUnavailable }, launch: { [self] unlocked in
             switch prepareDatabaseKeyLaunch(rootPath: folder.url.path, unlocked: unlocked, rotate: { databaseKeyAfterUnlock(folder.key, unlocked: $0) }) {
             case let .blocked(status): return status
             case let .launch(encryption): if starting { opened(encryption) } else { DispatchQueue.main.async { [self] in opened(encryption) } }

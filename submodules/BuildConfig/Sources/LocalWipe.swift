@@ -25,10 +25,12 @@ private func item(_ name: String, in folder: String) -> URL { URL(fileURLWithPat
 
 public func localWipeMarkerExists(rootPath: String) -> Bool { PlatformFiles.kind(marker(rootPath)) != .missing }
 
-public func isLocalWipePending(rootPath: String) -> Bool {
+private func isPending(_ rootPath: String) throws -> Bool {
     let expected = [UInt8](localWipeMarkerContents(rootPath: rootPath))
-    return PlatformFiles.contents(marker(rootPath), maximumLength: expected.count) == expected
+    return try PlatformFiles.bytes(of: marker(rootPath), maximumLength: expected.count) == expected
 }
+
+public func isLocalWipePending(rootPath: String) -> Bool { (try? isPending(rootPath)) == true }
 
 public func writeLocalWipeMarker(rootPath: String) -> Bool {
     PlatformFiles.removeUnfinished(marker(rootPath))
@@ -36,16 +38,15 @@ public func writeLocalWipeMarker(rootPath: String) -> Bool {
         && PlatformFiles.synchronize(URL(fileURLWithPath: rootPath, isDirectory: true)) && isLocalWipePending(rootPath: rootPath)
 }
 
-private func makeWritable(_ folder: URL) {
-    guard PlatformFiles.kind(folder) == .directory else { return }
-    PlatformFiles.makeWritable(folder)
-    PlatformFiles.entries(folder)?.forEach { makeWritable(item($0, in: folder.path)) }
+private func visit(_ url: URL, _ body: (URL) -> Void) {
+    body(url)
+    if PlatformFiles.kind(url) == .directory { PlatformFiles.entries(url)?.forEach { visit(item($0, in: url.path), body) } }
 }
 
 private func removeItem(_ url: URL) -> Bool {
     func isRemoved() -> Bool { (try? FileManager.default.removeItem(at: url)) != nil || PlatformFiles.kind(url) == .missing }
     if isRemoved() { return true }
-    makeWritable(url)
+    visit(url, PlatformFiles.makeWritable)
     return isRemoved()
 }
 
@@ -66,18 +67,10 @@ private func moveAside(in rootPath: String, removeFirst: Bool, where matches: (S
     return false
 }
 
-private func empty(_ url: URL) {
-    switch PlatformFiles.kind(url) {
-    case .directory: PlatformFiles.entries(url)?.forEach { empty(item($0, in: url.path)) }
-    case .file: PlatformFiles.empty(url)
-    default: break
-    }
-}
-
 public func removeLocalWipeLeftovers(rootPath: String) -> Int {
     let leftovers = (PlatformFiles.entries(URL(fileURLWithPath: rootPath, isDirectory: true)) ?? []).filter { $0.hasPrefix(localWipeLeftoverPrefix) }.map { item($0, in: rootPath) }
     let remaining = leftovers.filter { !removeItem($0) }
-    remaining.forEach(empty)
+    remaining.forEach { visit($0, PlatformFiles.empty) }
     return remaining.count
 }
 
@@ -88,7 +81,8 @@ public func shredLocalDatabaseKey(rootPath: String, deleteDeviceKey: (String) ->
 
 public func performPendingLocalWipe(rootPath: String, keeping: Set<String> = [], deleteDeviceKey: (String) -> Bool) -> LocalWipeResult {
     let file = marker(rootPath)
-    guard isLocalWipePending(rootPath: rootPath) else {
+    guard let isAsked = try? isPending(rootPath) else { return .failed }
+    guard isAsked else {
         return PlatformFiles.kind(file) == .missing ? .notPending : .invalidMarker(removed: removeItem(file))
     }
     _ = moveAside(in: rootPath, removeFirst: true, where: { $0.hasPrefix(".tempkey") })

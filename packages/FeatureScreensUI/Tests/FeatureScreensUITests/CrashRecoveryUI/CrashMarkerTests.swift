@@ -20,7 +20,7 @@ final class CrashMarkerTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(atPath: folder); super.tearDown() }
     private func crash(thread: String, queue: String = "", bundleVersion: String = "283288", signal: Int32 = SIGABRT, file: StaticString = #filePath, line: UInt = #line) -> CrashMarker? {
         XCTAssertEqual(crashOnThreadInChildProcess(markerPath, bundleVersion, thread, queue, signal), 0, file: file, line: line)
-        return readCrashMarker(folder: folder)
+        return try? readCrashMarker(folder: folder)
     }
     private func write(_ contents: String) { try! contents.write(toFile: markerPath, atomically: true, encoding: .utf8) }
 
@@ -73,7 +73,7 @@ final class CrashMarkerTests: XCTestCase {
     func testFaultReadingTheQueueLabelDuringAbortKeepsHeaderAndDies() throws {
         let contents = try crashWithCorruptQueueSlot(aborts: true)
         XCTAssertTrue(["6 0\nbundle 283288\n", "6 1\nbundle 283288\n"].contains(contents), contents)
-        XCTAssertEqual(readCrashMarker(folder: folder)?.signal, SIGABRT)
+        XCTAssertEqual(try readCrashMarker(folder: folder)?.signal, SIGABRT)
     }
 
     func testMarkerParsingLegacyMalformedTimestampAndClear() throws {
@@ -101,7 +101,7 @@ final class CrashMarkerTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: markerPath)
         let timed = try XCTUnwrap(readCrashMarker(folder: folder))
         XCTAssertEqual(timed.timestamp, 1_700_000_000)
-        clearCrashMarker(folder: folder); XCTAssertNil(readCrashMarker(folder: folder))
-        for bad in ["", "6\n", "abort 3\n"] { write(bad); XCTAssertNil(readCrashMarker(folder: folder)) }
+        clearCrashMarker(folder: folder); XCTAssertNil(try readCrashMarker(folder: folder))
+        for bad in ["", "6\n", "abort 3\n"] { write(bad); XCTAssertNil(try readCrashMarker(folder: folder)) }
     }
 }

@@ -4,14 +4,10 @@ import TelegramLinks
 @testable import TelegramStart
 import XCTest
 
-final class StartLinksTests: XCTestCase {
+final class StartLinksTests: FolderTestCase {
     private typealias Held = (lock: PlatformFileLock, listener: AnyObject?)
 
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("start-links-" + UUID().uuidString)
     private var opened: [[String]] = [], shown = 0, arrives: XCTestExpectation?
-
-    override func setUpWithError() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
     private func start(_ links: [String] = []) throws -> Held {
         try StartLinks.hold(folder, links: links, openLinks: { [unowned self] in opened.append($0); arrives?.fulfill() }, shown: { [unowned self] in shown += 1 }, warn: { XCTFail($0) })
@@ -70,20 +66,12 @@ final class StartLinksTests: XCTestCase {
     func testAStartMakesTheProgramOpenTelegramLinks() throws {
         let entry = folder.appendingPathComponent("applications/org.telegram.LinkHandler.tg.desktop")
         let list = folder.appendingPathComponent("mimeapps.list")
-        func run() throws {
-            let program = Process()
-            program.executableURL = Bundle.main.bundleURL.appendingPathComponent("Telegram")
-            program.arguments = ["--root", folder.appendingPathComponent("root").path, "--sample", folder.path, "--wait", "1", "--shot", folder.appendingPathComponent("shot.png").path]
-            program.environment = ProcessInfo.processInfo.environment.merging(["HOME": folder.path, "XDG_CONFIG_HOME": folder.path, "XDG_DATA_HOME": folder.path, "XDG_DATA_DIRS": folder.path]) { $1 }
-            try program.run()
-            program.waitUntilExit()
-            XCTAssertEqual(program.terminationStatus, 0)
-        }
-        try run()
+        func startOnce() throws { XCTAssertEqual(try run(["--sample", folder.path, "--wait", "1"], environment: ["XDG_DATA_DIRS": folder.path]).status, 0) }
+        try startOnce()
         XCTAssertTrue(try String(contentsOf: entry, encoding: .utf8).contains("/Telegram %u\n"))
         let written = try String(contentsOf: list, encoding: .utf8)
         XCTAssertTrue(written.contains("[Default Applications]\nx-scheme-handler/tg=org.telegram.LinkHandler.tg.desktop;\n"), written)
-        try run()
+        try startOnce()
         XCTAssertEqual(try String(contentsOf: list, encoding: .utf8), written)
     }
 

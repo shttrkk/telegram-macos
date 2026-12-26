@@ -1,5 +1,6 @@
 import AppRecovery
 import Foundation
+import PlatformServices
 import XCTest
 
 final class CrashMarkerFileTests: XCTestCase {
@@ -10,7 +11,7 @@ final class CrashMarkerFileTests: XCTestCase {
 
     private func read(_ contents: String) throws -> CrashMarker? {
         try contents.write(toFile: folder + "/crashhandler-signal", atomically: true, encoding: .utf8)
-        return readCrashMarker(folder: folder)
+        return try readCrashMarker(folder: folder)
     }
 
     func testOnlyTheFirstStartAfterAnEarlyCrashOffersRecovery() throws {
@@ -22,15 +23,25 @@ final class CrashMarkerFileTests: XCTestCase {
             XCTAssertEqual(marker.isInstantCrash, seconds < 15)
             XCTAssertEqual(messages.first, "the previous run crashed: signal 11 after \(seconds).0 s, build 7, queue work, thread net")
             XCTAssertEqual(messages.count, seconds < 15 ? 2 : 1)
-            XCTAssertNil(takeCrashMarker(folder: folder) { _ in XCTFail() })
+            XCTAssertNil(try takeCrashMarker(folder: folder) { _ in XCTFail() })
         }
     }
 
     func testABrokenMarkerIsClearedWithoutRecovery() throws {
         for contents in ["", "6", "x 1\nbundle 1\n"] {
             XCTAssertNil(try read(contents))
-            XCTAssertNil(takeCrashMarker(folder: folder) { _ in XCTFail() })
+            XCTAssertNil(try takeCrashMarker(folder: folder) { _ in XCTFail() })
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/crashhandler-signal"))
         }
     }
+
+    #if os(Windows)
+    func testAMarkerThatAnotherProgramHoldsWaitsForTheNextStart() throws {
+        let previous = try XCTUnwrap(read("11 3\n"))
+        try PlatformFiles.withExclusiveLock(at: URL(fileURLWithPath: folder + "/crashhandler-signal")) {
+            XCTAssertThrowsError(try takeCrashMarker(folder: folder) { _ in XCTFail() })
+        }
+        XCTAssertEqual(try takeCrashMarker(folder: folder) { _ in }, previous)
+    }
+    #endif
 }

@@ -10,36 +10,8 @@ import TelegramCore
 import TelegramUtils
 import XCTest
 
-final class ScreensTests: XCTestCase {
-    #if os(Windows)
-    private static let program = "Telegram.exe"
-    #else
-    private static let program = "Telegram"
-    #endif
-
+final class ScreensTests: FolderTestCase {
     private let signIn = "Log in to Telegram by QR Code"
-    private var folder = URL(fileURLWithPath: "/")
-
-    override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("telegram-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
-
-    private func run(_ arguments: [String], root: Bool = true, environment: [String: String] = [:]) throws -> (status: Int32, elements: [[String: Any]], log: String) {
-        let tree = folder.appendingPathComponent("tree.json"), output = Pipe(), process = Process()
-        process.executableURL = Bundle.main.bundleURL.appendingPathComponent(Self.program)
-        process.arguments = (root ? ["--root", folder.appendingPathComponent("root").path] : []) + arguments + ["--shot", folder.appendingPathComponent("shot.png").path, "--tree", tree.path]
-        process.environment = ProcessInfo.processInfo.environment.merging(["HOME": folder.path, "XDG_CONFIG_HOME": folder.path, "XDG_DATA_HOME": folder.path]) { $1 }.merging(environment) { $1 }
-        process.standardError = output
-        try? FileManager.default.removeItem(at: tree)
-        try process.run()
-        let log = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        let saved = try? JSONSerialization.jsonObject(with: Data(contentsOf: tree)) as? [[String: Any]]
-        return (process.terminationStatus, saved ?? [], log)
-    }
 
     private func shown(_ arguments: String..., environment: [String: String] = [:]) throws -> [[String: Any]] {
         let result = try run(["--day", "--wait", "3"] + arguments, environment: environment)
@@ -57,8 +29,6 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(page.contains(text), "\(page)")
         return page
     }
-
-    private func texts(_ elements: [[String: Any]]) -> Set<String> { Set(elements.compactMap { $0["text"] as? String }) }
 
     private func isOn(_ id: String, _ elements: [[String: Any]]) -> Bool? {
         let row = elements.drop { $0["id"] as? String != id }
@@ -168,7 +138,7 @@ final class ScreensTests: XCTestCase {
     }
 
     func testAProfileFromANewerVersionIsNotOpenedOrChanged() throws {
-        let root = folder.appendingPathComponent("root"), marker = root.appendingPathComponent(".data-format")
+        let marker = root.appendingPathComponent(".data-format")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("2\n".utf8).write(to: marker)
         let refused = try run(["--day", "--wait", "2"]), message = texts(refused.elements)
@@ -180,18 +150,28 @@ final class ScreensTests: XCTestCase {
     }
 
     func testAStartThatFailsSaysWhyAndChangesNothing() throws {
-        let root = folder.appendingPathComponent("root")
+        let kept = root.appendingPathComponent("storage.key"), reason = "This folder belongs to the earlier Telegram client for Linux and Windows, choose another one"
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for (file, reason) in [("device-key.id", "The key of the databases is damaged"), ("storage.key", "This folder belongs to the earlier Telegram client for Linux and Windows, choose another one")] {
-            let kept = root.appendingPathComponent(file)
-            try Data("other".utf8).write(to: kept)
-            let failed = try run(["--day", "--wait", "2"]), message = texts(failed.elements)
-            XCTAssertEqual(failed.status, 1, failed.log)
-            XCTAssertTrue(message.isSuperset(of: ["Telegram Can't Open Its Data Folder", reason, "Try Again", "Quit"]), "\(message)")
-            XCTAssertTrue(failed.log.contains(reason), failed.log)
-            XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "other")
-            try FileManager.default.removeItem(at: kept)
+        try Data("other".utf8).write(to: kept)
+        let failed = try run(["--day", "--wait", "2"]), message = texts(failed.elements)
+        XCTAssertEqual(failed.status, 1, failed.log)
+        XCTAssertTrue(message.isSuperset(of: ["Telegram Can't Open Its Data Folder", reason, "Try Again", "Quit"]), "\(message)")
+        XCTAssertTrue(failed.log.contains(reason), failed.log)
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "other")
+    }
+
+    func testADamagedKeyIsSaidAndOnlyAConfirmedResetErasesTheFolder() throws {
+        let key = folder.appendingPathComponent("root/.tempkeyEncrypted.v2"), damaged = Data("{".utf8)
+        let reason = "Telegram's local encryption key is damaged and can't be opened. Try again, or log out to set Telegram up again."
+        _ = try page(shows: signIn)
+        try damaged.write(to: key)
+        XCTAssertTrue(try page("--tap", "retry", "--wait", "2", shows: reason).isSuperset(of: ["Try Again", "Log Out and Reset…", "Quit"]))
+        XCTAssertTrue(try page("--tap", "action0", "--wait", "2", shows: "Log Out and Erase").contains("Cancel"))
+        XCTAssertEqual(try Data(contentsOf: key), damaged)
+        for seconds in ["3", "10", "30"] where FileManager.default.contents(atPath: key.path) == damaged {
+            _ = try run(["--day", "--wait", seconds, "--tap", "action0", "--wait", "2", "--key", "return", "--wait", "3"])
         }
+        XCTAssertFalse(try page(shows: signIn).contains(reason))
     }
 
     func testAnOpenedProfileGetsTheFormatOfThisVersion() throws {
@@ -226,7 +206,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testASecondCopyStopsWithoutTouchingTheFolder() throws {
-        let root = folder.appendingPathComponent("root")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let lock = try XCTUnwrap(PlatformFileLock.hold(root.appendingPathComponent("lock").path))
         let second = try withExtendedLifetime(lock) { try run(["--wait", "1"]) }
@@ -236,7 +215,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testRemovingTheDataEndsWithoutAWindowAndLeavesNothing() throws {
-        let root = folder.appendingPathComponent("root")
         _ = try shown("--open", "settings.general")
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
         let result = try run(["--remove-data"])
@@ -265,7 +243,7 @@ final class ScreensTests: XCTestCase {
     #endif
 
     func testASecondCopyKeepsTheTemporaryFilesOfTheFirst() throws {
-        let root = folder.appendingPathComponent("root"), earlier = root.appendingPathComponent("temp/app/temp-1")
+        let earlier = root.appendingPathComponent("temp/app/temp-1")
         try FileManager.default.createDirectory(at: earlier, withIntermediateDirectories: true)
         let lock = try XCTUnwrap(PlatformFileLock.hold(root.appendingPathComponent("lock").path))
         XCTAssertNotEqual(try withExtendedLifetime(lock) { try run(["--wait", "1"]) }.status, 0)
@@ -300,7 +278,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testAStartThatEndsAtOnceLeavesNoTemporaryFolder() throws {
-        let root = folder.appendingPathComponent("root")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let lock = try XCTUnwrap(PlatformFileLock.hold(root.appendingPathComponent("lock").path))
         try withSharedTemporaryFolder { shared in
@@ -310,7 +287,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testASecondCopyHandsTheLinkOfTheDesktopOverAndEndsWithZero() throws {
-        let root = folder.appendingPathComponent("root")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var opened: [[String]] = [], arrives: XCTestExpectation?
         let first = try StartLinks.hold(root, links: [], openLinks: { opened.append($0); arrives?.fulfill() }, warn: { XCTFail($0) })
@@ -333,7 +309,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testASecondCopyWithoutALinkAsksTheFirstToShowItsWindowAndEndsWithZero() throws {
-        let root = folder.appendingPathComponent("root")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var opened: [[String]] = [], shown = 0
         let ends = expectation(description: "the second copy ends"), arrives = expectation(description: "the hand-over arrives")
@@ -374,9 +349,6 @@ final class ScreensTests: XCTestCase {
     }
 
     func testGeneralSettingsLeaveOutForceTouch() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let page = try page("--sample", folder.path, "--open", "settings.general", shows: "Show Icon in System Tray")
         XCTAssertEqual(page.filter { $0.uppercased().contains("FORCE TOUCH") }, [])
     }
@@ -501,7 +473,7 @@ final class ScreensTests: XCTestCase {
     }
 
     func testTheStoredLanguageIsShownAtTheStart() throws {
-        let title = "Вход по QR-коду", stored = expectation(description: "The language is stored"), root = folder.appendingPathComponent("root")
+        let title = "Вход по QR-коду", stored = expectation(description: "The language is stored")
         let texts = Localization(version: 1, entries: [.string(key: "Login.QR.Title", value: title)])
         let language = LocalizationSettings(primaryComponent: LocalizationComponent(languageCode: "ru", localizedName: "Русский", localization: texts, customPluralizationCode: nil), secondaryComponent: nil)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

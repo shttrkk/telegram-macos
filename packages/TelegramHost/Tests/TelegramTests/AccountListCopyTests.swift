@@ -2,14 +2,9 @@ import Foundation
 @testable import TelegramStart
 import XCTest
 
-final class AccountListCopyTests: XCTestCase {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("list-" + UUID().uuidString)
+final class AccountListCopyTests: FolderTestCase {
     private let accounts = Data(#"{"accessChallengeData":{},"currentRecordId":"-6461134564982119328","records":[{"attributes":[{"environment":{"environment":1}},{"sortOrder":{"order":1}}],"id":"-6461134564982119328"}]}"#.utf8)
     private var list: URL { folder.appendingPathComponent("atomic-state") }
-
-    override func setUpWithError() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-
-    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
     func testADamagedListComesBackFromItsCopy() throws {
         try accounts.write(to: list)

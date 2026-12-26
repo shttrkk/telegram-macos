@@ -12,6 +12,12 @@ public enum PlatformFiles {
         case readOnly, unavailable
     }
 
+    public struct Unreadable: Error, Equatable, CustomStringConvertible {
+        public let description: String
+
+        public init(_ name: String) { description = "\(name) can't be read, another program may be using it" }
+    }
+
     public static let maximumLength = 16384
 
     private static let unfinishedMark = ".writing-"
@@ -36,6 +42,13 @@ public enum PlatformFiles {
         try? FileManager.default.contentsOfDirectory(atPath: directory.path)
     }
 
+    public static func contents(_ url: URL, maximumLength: Int = maximumLength) -> [UInt8]? { try? bytes(of: url, maximumLength: maximumLength) }
+
+    private static func unreadable(_ url: URL) throws -> [UInt8]? {
+        if kind(url) == .file { throw Unreadable(url.lastPathComponent) }
+        return nil
+    }
+
     @discardableResult public static func removeUnfinished(_ url: URL) -> Bool {
         let directory = url.deletingLastPathComponent()
         guard let entries = entries(directory) else { return false }
@@ -43,6 +56,23 @@ public enum PlatformFiles {
         guard !unfinished.isEmpty else { return true }
         let removed = unfinished.map { remove(directory.appendingPathComponent($0, isDirectory: false)) }
         return synchronize(directory) && !removed.contains(false)
+    }
+
+    public static func replace(_ file: URL, withDirectoryKeepingItAt kept: URL) -> Bool {
+        #if canImport(Darwin)
+        guard makeDirectory(kept) else { return false }
+        guard renamex_np(kept.path, file.path, UInt32(RENAME_SWAP)) == 0 else {
+            removeDirectory(kept)
+            return false
+        }
+        #else
+        guard move(file, over: kept) else { return false }
+        guard makeDirectory(file) else {
+            _ = move(kept, over: file)
+            return false
+        }
+        #endif
+        return true
     }
 
     public static func save(_ bytes: [UInt8], to url: URL) -> Bool {
@@ -110,16 +140,16 @@ extension PlatformFiles {
         return exists(url) ? url.path : nil
     }
 
-    public static func contents(_ url: URL, maximumLength: Int = maximumLength) -> [UInt8]? {
+    public static func bytes(of url: URL, maximumLength: Int = maximumLength) throws -> [UInt8]? {
         guard kind(url) == .file else { return nil }
         let path = nativePath(url.path)
-        guard let handle = retrying({ open(path, access: GENERIC_READ, sharing: shared, disposition: OPEN_EXISTING) }, whenDenied: true) else { return nil }
+        guard let handle = retrying({ open(path, access: GENERIC_READ, sharing: shared, disposition: OPEN_EXISTING) }, whenDenied: true) else { return try unreadable(url) }
         defer { CloseHandle(handle) }
         var bytes = [UInt8]()
         var buffer = [UInt8](repeating: 0, count: min(maximumLength, 1 << 16) + 1)
         while true {
             var count: DWORD = 0
-            guard ReadFile(handle, &buffer, DWORD(buffer.count), &count, nil) else { return nil }
+            guard ReadFile(handle, &buffer, DWORD(buffer.count), &count, nil) else { return try unreadable(url) }
             guard count > 0 else { return bytes }
             bytes += buffer[..<Int(count)]
             guard bytes.count <= maximumLength else { return nil }
@@ -168,15 +198,6 @@ extension PlatformFiles {
 
     public static func makeDirectory(_ url: URL) -> Bool {
         CreateDirectoryW(nativePath(url.path), nil)
-    }
-
-    public static func replace(_ file: URL, withDirectoryKeepingItAt kept: URL) -> Bool {
-        guard move(file, over: kept) else { return false }
-        guard makeDirectory(file) else {
-            _ = move(kept, over: file)
-            return false
-        }
-        return true
     }
 
     public static func synchronize(_ directory: URL) -> Bool {
@@ -236,9 +257,9 @@ extension PlatformFiles {
         return String(cString: resolved)
     }
 
-    public static func contents(_ url: URL, maximumLength: Int = maximumLength) -> [UInt8]? {
+    public static func bytes(of url: URL, maximumLength: Int = maximumLength) throws -> [UInt8]? {
         let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else { return try unreadable(url) }
         defer { close(descriptor) }
         var attributes = stat()
         guard fstat(descriptor, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG, (0 ... maximumLength).contains(Int(attributes.st_size)) else { return nil }
@@ -248,7 +269,7 @@ extension PlatformFiles {
         while true {
             let count = read(descriptor, &buffer, buffer.count)
             if count < 0, errno == EINTR { continue }
-            guard count >= 0 else { return nil }
+            guard count >= 0 else { return try unreadable(url) }
             guard count > 0 else { return bytes.count == length ? bytes : nil }
             bytes += buffer[..<count]
             guard bytes.count <= length else { return nil }
@@ -309,23 +330,6 @@ extension PlatformFiles {
 
     public static func makeDirectory(_ url: URL) -> Bool {
         mkdir(url.path, 0o700) == 0
-    }
-
-    public static func replace(_ file: URL, withDirectoryKeepingItAt kept: URL) -> Bool {
-        #if canImport(Darwin)
-        guard makeDirectory(kept) else { return false }
-        guard renamex_np(kept.path, file.path, UInt32(RENAME_SWAP)) == 0 else {
-            removeDirectory(kept)
-            return false
-        }
-        #else
-        guard move(file, over: kept) else { return false }
-        guard makeDirectory(file) else {
-            _ = move(kept, over: file)
-            return false
-        }
-        #endif
-        return true
     }
 
     public static func synchronize(_ directory: URL) -> Bool {

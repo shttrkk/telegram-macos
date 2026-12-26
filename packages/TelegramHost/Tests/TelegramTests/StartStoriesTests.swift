@@ -3,48 +3,23 @@ import LoomCore
 import TelegramUtils
 import XCTest
 
-final class StartStoriesTests: XCTestCase {
-    #if os(Windows)
-    private static let program = "Telegram.exe"
-    #else
-    private static let program = "Telegram"
-    #endif
-
-    private var folder = URL(fileURLWithPath: "/")
-
+final class StartStoriesTests: FolderTestCase {
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("telegram-stories-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try super.setUpWithError()
         let picture = try XCTUnwrap(compressImageToJPEG(LoomPixelImage(width: 64, height: 36, bytesPerRow: 256, pixels: .init(repeating: 200, count: 256 * 36))!, quality: 0.9))
         for name in ["photo.jpg", "photo.png"] { try picture.write(to: folder.appendingPathComponent(name)) }
     }
 
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
-
-    private func run(_ arguments: [String]) throws -> (status: Int32, texts: Set<String>, log: String) {
-        let tree = folder.appendingPathComponent("tree.json"), output = Pipe(), process = Process()
-        try? FileManager.default.removeItem(at: tree)
-        process.executableURL = Bundle.main.bundleURL.appendingPathComponent(Self.program)
-        process.arguments = ["--root", folder.appendingPathComponent("root").path, "--day", "--size", "900x700", "--sample", folder.path, "--wait", "9"] + arguments + ["--shot", folder.appendingPathComponent("shot.png").path, "--tree", tree.path]
-        process.environment = ProcessInfo.processInfo.environment.merging(["HOME": folder.path, "XDG_CONFIG_HOME": folder.path, "XDG_DATA_HOME": folder.path, "TG_OFFLINE_SEED_STORIES": "1"]) { $1 }
-        process.standardError = output
-        try process.run()
-        let log = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        let elements = (try? JSONSerialization.jsonObject(with: Data(contentsOf: tree)) as? [[String: Any]]) ?? []
-        return (process.terminationStatus, Set(elements.compactMap { $0["text"] as? String }), log)
-    }
-
-    private func texts(_ arguments: [String]) throws -> Set<String> {
-        let result = try run(arguments)
+    private func texts(_ arguments: [String] = []) throws -> Set<String> {
+        let result = try run(["--day", "--size", "900x700", "--sample", folder.path, "--wait", "9"] + arguments, environment: ["TG_OFFLINE_SEED_STORIES": "1"])
         XCTAssertEqual(result.status, 0, result.log)
-        return result.texts
+        return texts(result.elements)
     }
 
     private let anna = ["--story", "7770100", "--wait", "6"]
 
     func testTheChatListShowsThePeopleWithStoriesAndNoViewer() throws {
-        let page = try texts([])
+        let page = try texts()
         XCTAssertTrue(page.contains { $0.hasPrefix("Anna") } && page.contains { $0.hasPrefix("Boris") }, "\(page)")
         XCTAssertFalse(page.contains("A story from the lab"), "the viewer is not open before somebody asks for it")
     }

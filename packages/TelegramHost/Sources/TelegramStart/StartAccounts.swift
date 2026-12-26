@@ -29,7 +29,8 @@ final class StartFolder {
     private let hold: (lock: PlatformFileLock, listener: AnyObject?), secretsObservation = WalletSecrets.closeOnLock()
 
     init(_ folder: URL, links: [String] = [], warn: @escaping (String) -> Void) throws {
-        guard profileDataAccess(rootPath: folder.path) == .allowed else { throw TelegramStart.NewerProfile() }
+        let access = profileDataAccess(rootPath: folder.path)
+        guard access == .allowed else { throw access == .unreadable ? PlatformFiles.Unreadable(ProfileDataFormat.markerName) : TelegramStart.NewerProfile() as Error }
         let isNew = PlatformFiles.kind(folder) == .missing || PlatformFiles.entries(folder).map(Self.kept.isSuperset) == true
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let arrivals = ValuePipe<[String]>(), share = StartShare(warn: warn)
@@ -38,8 +39,7 @@ final class StartFolder {
         let owned = Self.isOwn(folder)
         if owned {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-            guard performPendingLocalWipe(rootPath: folder.path, keeping: Self.kept, deleteDeviceKey: { _ in DatabaseKey.forget(in: folder, secrets: Platform.current.secrets) }) != .failed else { throw DatabaseKey.Failure.unerased }
-            DispatchQueue.global(qos: .utility).async { _ = removeLocalWipeLeftovers(rootPath: folder.path) }
+            guard Self.finishErasing(folder, secrets: Platform.current.secrets, hasRoom: profileStorageAcceptsWrites(rootPath: folder.path)) else { throw DatabaseKey.Failure.unerased }
         }
         let temporary = folder.appendingPathComponent("temp/app")
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
@@ -53,7 +53,7 @@ final class StartFolder {
         logger.logToConsole = false
         logger.logToFile = UserDefaults.standard.bool(forKey: "enablelogs")
         Logger.setSharedLogger(logger)
-        previousCrash = takeCrashMarker(folder: crashFolder) { message in
+        previousCrash = try takeCrashMarker(folder: crashFolder) { message in
             logger.log("CrashRecovery", message)
             warn(message)
         }
@@ -65,6 +65,13 @@ final class StartFolder {
     static func isMarked(_ folder: URL) -> Bool { PlatformFiles.kind(folder.appendingPathComponent(own)) == .file }
 
     static func isOwn(_ folder: URL) -> Bool { folder.standardizedFileURL.path == home.standardizedFileURL.path || isMarked(folder) }
+
+    static func finishErasing(_ folder: URL, secrets: PlatformSecrets, hasRoom: Bool) -> Bool {
+        guard performPendingLocalWipe(rootPath: folder.path, keeping: kept, deleteDeviceKey: { _ in DatabaseKey.forget(in: folder, secrets: secrets) }) != .failed else { return false }
+        let removeTheRest = { @Sendable in _ = removeLocalWipeLeftovers(rootPath: folder.path) }
+        if hasRoom { DispatchQueue.global(qos: .utility).async(execute: removeTheRest) } else { removeTheRest() }
+        return true
+    }
 
     func erase() -> Bool {
         guard Self.isOwn(url), writeLocalWipeMarker(rootPath: url.path) else { return false }

@@ -1,4 +1,5 @@
 import Foundation
+import PlatformServices
 import TelegramContext
 import XCTest
 
@@ -18,17 +19,17 @@ final class ProfileDataFormatTests: XCTestCase {
 
     func testAMissingMarkerAllowsEveryBuild() {
         XCTAssertEqual(ProfileDataFormat.markerName, ".data-format")
-        XCTAssertNil(readProfileDataFormat(rootPath: directory))
+        XCTAssertNil(try readProfileDataFormat(rootPath: directory))
         XCTAssertEqual(profileDataAccess(rootPath: directory), .allowed)
         XCTAssertEqual(profileDataAccess(rootPath: directory + "/missing"), .allowed)
     }
 
     func testTheMarkerIsWrittenAtomicallyAndNeverLowered() throws {
         XCTAssertTrue(recordProfileDataFormat(rootPath: directory))
-        XCTAssertEqual(readProfileDataFormat(rootPath: directory), ProfileDataFormat.current)
+        XCTAssertEqual(try readProfileDataFormat(rootPath: directory), ProfileDataFormat.current)
         XCTAssertTrue(recordProfileDataFormat(rootPath: directory, format: ProfileDataFormat.current + 2))
         XCTAssertTrue(recordProfileDataFormat(rootPath: directory))
-        XCTAssertEqual(readProfileDataFormat(rootPath: directory), ProfileDataFormat.current + 2)
+        XCTAssertEqual(try readProfileDataFormat(rootPath: directory), ProfileDataFormat.current + 2)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory), [".data-format"])
         XCTAssertEqual(try String(contentsOfFile: marker, encoding: .utf8), "\(ProfileDataFormat.current + 2)\n")
         #if !os(Windows)
@@ -57,17 +58,17 @@ final class ProfileDataFormatTests: XCTestCase {
     func testAnUnreadableMarkerDoesNotLockTheProfileAndIsReplaced() throws {
         for contents in ["", "abc", "-5", "2x", "1.2", "283566.4", String(repeating: "9", count: 80)] {
             try Data(contents.utf8).write(to: URL(fileURLWithPath: marker))
-            XCTAssertNil(readProfileDataFormat(rootPath: directory), contents)
+            XCTAssertNil(try readProfileDataFormat(rootPath: directory), contents)
             XCTAssertEqual(profileDataAccess(rootPath: directory), .allowed, contents)
         }
         try FileManager.default.removeItem(atPath: marker)
         let target = (directory as NSString).appendingPathComponent("elsewhere")
         try Data("999999\n".utf8).write(to: URL(fileURLWithPath: target))
         try FileManager.default.createSymbolicLink(atPath: marker, withDestinationPath: target)
-        XCTAssertNil(readProfileDataFormat(rootPath: directory))
+        XCTAssertNil(try readProfileDataFormat(rootPath: directory))
         XCTAssertEqual(profileDataAccess(rootPath: directory), .allowed)
         XCTAssertTrue(recordProfileDataFormat(rootPath: directory))
-        XCTAssertEqual(readProfileDataFormat(rootPath: directory), ProfileDataFormat.current)
+        XCTAssertEqual(try readProfileDataFormat(rootPath: directory), ProfileDataFormat.current)
         XCTAssertEqual(try String(contentsOfFile: target, encoding: .utf8), "999999\n")
     }
 
@@ -76,7 +77,7 @@ final class ProfileDataFormatTests: XCTestCase {
         XCTAssertEqual(mkfifo(marker, 0o600), 0)
         let finished = expectation(description: "fifo marker read returns")
         DispatchQueue.global().async {
-            XCTAssertNil(readProfileDataFormat(rootPath: self.directory))
+            XCTAssertNil(try readProfileDataFormat(rootPath: self.directory))
             XCTAssertEqual(profileDataAccess(rootPath: self.directory), .allowed)
             finished.fulfill()
         }
@@ -90,4 +91,18 @@ final class ProfileDataFormatTests: XCTestCase {
         XCTAssertFalse(recordProfileDataFormat(rootPath: directory))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory), [".data-format"])
     }
+
+    #if os(Windows)
+    func testAMarkerThatAnotherProgramHoldsIsNeitherPassedNorReplaced() throws {
+        let newer = ProfileDataFormat.current + 1, again = DispatchWorkItem { _ = recordProfileDataFormat(rootPath: self.directory) }
+        XCTAssertTrue(recordProfileDataFormat(rootPath: directory, format: newer))
+        try PlatformFiles.withExclusiveLock(at: URL(fileURLWithPath: marker)) {
+            XCTAssertEqual(profileDataAccess(rootPath: directory), .unreadable)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: again)
+            XCTAssertFalse(recordProfileDataFormat(rootPath: directory))
+        }
+        again.wait()
+        XCTAssertEqual(profileDataAccess(rootPath: directory), .newerFormat(newer))
+    }
+    #endif
 }

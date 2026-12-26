@@ -2,13 +2,10 @@ import Foundation
 @testable import TelegramStart
 import XCTest
 
-final class StartWindowTests: XCTestCase {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("start-window-" + UUID().uuidString)
-    private var root: URL { folder.appendingPathComponent("root") }
+final class StartWindowTests: FolderTestCase {
     private var place: URL { root.appendingPathComponent("window.json") }
 
     override func setUpWithError() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
     func testThePlaceIsKeptInTheFolderOfTheAccounts() {
         let folder = URL(fileURLWithPath: "/tmp/one")
@@ -18,10 +15,7 @@ final class StartWindowTests: XCTestCase {
 
     private func keptSize(after seconds: [UInt32]) throws -> [Double] {
         for wait in seconds {
-            let program = Process(), before = try? Data(contentsOf: place)
-            program.executableURL = Bundle.main.bundleURL.appendingPathComponent("Telegram")
-            program.arguments = ["--root", root.path, "--sample", folder.path]
-            program.environment = ProcessInfo.processInfo.environment.merging(["HOME": folder.path, "XDG_CONFIG_HOME": folder.path, "XDG_DATA_HOME": folder.path]) { $1 }
+            let program = program(["--root", root.path, "--sample", folder.path]), before = try? Data(contentsOf: place)
             try program.run()
             sleep(wait)
             program.terminate()

@@ -1010,7 +1010,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func recoverFromCrashOnLaunchIfNeeded(containerPath: String) {
-        let marker = takeCrashMarker(folder: containerPath) { Logger.shared.log("CrashRecovery", $0) }
+        let marker = try? takeCrashMarker(folder: containerPath) { Logger.shared.log("CrashRecovery", $0) }
         AppDelegate.previousRunCrashed = marker != nil
         guard marker?.isInstantCrash == true else { return }
         let result = runCrashRecovery(update: crashRecoveryUpdate())

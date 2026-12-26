@@ -15,7 +15,9 @@ final class PlatformFileLockTests: XCTestCase {
         XCTAssertNotNil(try PlatformFileLock.hold(file.path))
     }
 
-    func testAMissingFolderIsNotTakenForAHeldLock() {
-        XCTAssertThrowsError(try PlatformFileLock.hold(file.appendingPathComponent("lock").path)) { XCTAssertTrue($0 is PlatformFileLock.Unavailable) }
+    func testAFolderAndAMissingFolderAreNotTakenForAHeldLock() {
+        for path in [file.appendingPathComponent("lock").path, file.deletingLastPathComponent().path] {
+            XCTAssertThrowsError(try PlatformFileLock.hold(path)) { XCTAssertTrue($0 is PlatformFileLock.Unavailable) }
+        }
     }
 }

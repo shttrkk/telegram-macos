@@ -1,4 +1,5 @@
 import BuildConfig
+import PlatformServices
 import XCTest
 
 final class LocalWipeTests: XCTestCase {
@@ -20,5 +21,21 @@ final class LocalWipeTests: XCTestCase {
         XCTAssertEqual(removeLocalWipeLeftovers(rootPath: root.path), 0)
         XCTAssertEqual(try entries(), ["lock"])
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("lock")), Data([1]))
+    }
+
+    func testAMarkerThatCannotBeReadKeepsTheWipePending() throws {
+        let marker = root.appendingPathComponent(localWipeMarkerName)
+        func wipe() -> LocalWipeResult { performPendingLocalWipe(rootPath: root.path, deleteDeviceKey: { _ in true }) }
+        XCTAssertTrue(writeLocalWipeMarker(rootPath: root.path))
+        #if os(Windows)
+        XCTAssertEqual(try PlatformFiles.withExclusiveLock(at: marker, wipe), .failed)
+        #else
+        try XCTSkipIf(geteuid() == 0, "root reads every file")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: marker.path)
+        XCTAssertEqual(wipe(), .failed)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
+        #endif
+        XCTAssertEqual(try entries(), [localWipeMarkerName, "account-1"])
+        XCTAssertEqual(wipe(), .wiped(deviceKeyDeleted: true))
     }
 }

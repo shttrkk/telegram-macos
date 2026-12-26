@@ -1,12 +1,13 @@
 import Foundation
 import InputDataUI
+import PlatformServices
 @_spi(LoomTools) import LoomUI
 @testable import TelegramStart
 import XCTest
 
 final class StartFailureTests: XCTestCase {
     func testEveryReasonIsSaidAndOnlyANewerProfileCannotBeTriedAgain() {
-        for (error, reason) in [(DatabaseKey.Failure.locked, "The system keyring is locked, unlock it and start again"), (.lost, "The system keyring doesn't have the key of the databases")] {
+        for (error, reason) in [(DatabaseKey.Failure.locked, "The system keyring is locked, unlock it and start again"), (.older, "This folder belongs to the earlier Telegram client for Linux and Windows, choose another one")] {
             let failure = StartFailure(error)
             XCTAssertEqual([failure.title, failure.info], ["Telegram Can't Open Its Data Folder", reason])
             XCTAssertTrue(failure.canTryAgain)
@@ -17,8 +18,8 @@ final class StartFailureTests: XCTestCase {
     }
 
     func testEveryFailureShowsItsReasonAndItsButtonsInsideTheWindow() throws {
-        let failures: [DatabaseKey.Failure] = [.damaged, .locked, .lost, .nameless, .older, .unerased, .unreadable], size = CGSize(width: 480, height: 320)
-        for error in failures as [Error] + [StartAccounts.AlreadyRunning(), TelegramStart.NewerProfile()] {
+        let failures: [DatabaseKey.Failure] = [.locked, .older, .unerased], size = CGSize(width: 480, height: 320)
+        for error in failures as [Error] + [PlatformFiles.Unreadable("device-key.id"), StartAccounts.AlreadyRunning(), TelegramStart.NewerProfile()] {
             let failure = StartFailure(error), view = try XCTUnwrap(StartFailureWindow(failure, size: size).screen?.view)
             let parts = ["title", "info", "button.0"] + (failure.canTryAgain ? ["button.1"] : [])
             let places = try parts.map { try view.convert(view.rect(of: XCTUnwrap(view.element(id: $0), "\(error) \($0)")), to: nil) }

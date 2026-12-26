@@ -21,9 +21,9 @@ public func armCrashMarker(folder: String) {
 
 public func disarmCrashMarker() { disarmCrashSignalMarker() }
 
-public func readCrashMarker(folder: String) -> CrashMarker? {
+public func readCrashMarker(folder: String) throws -> CrashMarker? {
     let path = crashMarkerPath(folder)
-    guard let data = PlatformFiles.contents(URL(fileURLWithPath: path)) else { return nil }
+    guard let data = try PlatformFiles.bytes(of: URL(fileURLWithPath: path)) else { return nil }
     let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date ?? Date()
     return parseCrashMarker(String(decoding: data, as: UTF8.self), timestamp: Int32(clamping: Int64(modified.timeIntervalSince1970)))
 }
@@ -37,8 +37,8 @@ private func parseCrashMarker(_ contents: String, timestamp: Int32) -> CrashMark
     return CrashMarker(signal: signal, elapsed: elapsed, bundleVersion: value("bundle"), queueLabel: value("queue"), threadName: value("thread"), timestamp: timestamp)
 }
 
-public func takeCrashMarker(folder: String, log: (String) -> Void) -> CrashMarker? {
-    let marker = readCrashMarker(folder: folder)
+public func takeCrashMarker(folder: String, log: (String) -> Void) throws -> CrashMarker? {
+    let marker = try readCrashMarker(folder: folder)
     clearCrashMarker(folder: folder)
     guard let marker else { return nil }
     log("the previous run crashed: signal \(marker.signal) after \(marker.elapsed) s, build \(marker.bundleVersion ?? "unknown"), queue \(marker.queueLabel ?? "unknown"), thread \(marker.threadName ?? "unnamed")")

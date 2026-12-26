@@ -122,10 +122,7 @@ do {
         report(failure.text)
         _ = try program.run(message.window, title: "Telegram")
         guard message.triesAgain else { end(1) }
-        do { try Platform.current.application.relaunchAfterExit() } catch {
-            report("\(error)")
-            end(1)
-        }
+        try Platform.current.application.relaunchAfterExit()
         exit(0)
     }
     start.window.drawsToFile = arguments.contains("--shot")
