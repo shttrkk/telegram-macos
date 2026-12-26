@@ -48,9 +48,7 @@ extension InputEditingSession {
         return layout.lines(in: range).map { PlatformTextFragment(range: $0.range, rect: $0.rect.offsetBy(dx: origin.x, dy: origin.y)) }
     }
 
-    public func characterIndex(at point: NSPoint) -> Int {
-        layout.index(at: NSPoint(x: point.x - inputView.textContainerOrigin.x, y: point.y - inputView.textContainerOrigin.y))
-    }
+    public func characterIndex(at point: NSPoint) -> Int { inputView.characterIndex(at: point) }
 
     public func ghost(of range: NSRange? = nil, in rect: NSRect, tint: PlatformColor? = nil, blurs: Bool = false, name: String? = nil) -> LoomTextGhost? {
         let origin = inputView.textContainerOrigin, scale = editorWindow?.backingScaleFactor ?? 2

@@ -277,6 +277,7 @@ public extension PlatformTextEditing {
 public extension PlatformTextEditor {
     var textStorage: NSMutableAttributedString { layout.text }
     var textContainerOrigin: CGPoint { CGPoint(x: textInset.width, y: textInset.height) }
+    func characterIndex(at point: CGPoint) -> Int { layout.index(at: CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)) }
 }
 
 public protocol PlatformTextEditors: AnyObject {
