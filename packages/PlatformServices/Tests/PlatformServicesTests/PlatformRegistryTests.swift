@@ -151,6 +151,15 @@ final class PlatformRegistryTests: XCTestCase {
         XCTAssertFalse(pasteboard.hasString)
     }
 
+    func testADraggedPictureIsOfferedBeforeItsBytesArrive() {
+        let board = MemoryPasteboard()
+        _ = board.declareTypes([.png, .string])
+        XCTAssertEqual(board.availableType(from: [.tiff, .png]), .png)
+        XCTAssertNil(board.data(forType: .png))
+        XCTAssertFalse(board.writeFileURLs([]))
+        XCTAssertNil(board.availableType(from: [.tiff, .png]))
+    }
+
     func testFileDropPreservesOrderUntilTheNextCopy() {
         let board = MemoryPasteboard()
         let urls = ["a", "b", "a"].map { URL(fileURLWithPath: "/tmp/" + $0) }

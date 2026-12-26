@@ -128,6 +128,11 @@ final class WiredPasteboard: PlatformPasteboard {
     }
 }
 
+func user(_ id: Int64, _ first: String, _ last: String? = nil) -> TelegramUser {
+    TelegramUser(id: PeerId(id), accessHash: nil, firstName: first, lastName: last, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil,
+                 nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+}
+
 private let englishTexts: Void = {
     let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wiring-english-" + UUID().uuidString)

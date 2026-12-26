@@ -10,7 +10,7 @@ final class PortalFilePanelsTests: XCTestCase {
     private lazy var panels = PortalFilePanels(bus: bus, dialog: DesktopFileDialog(folders: []), deliver: { $0() }, mimeType: { $0 }, filenameExtension: { $0 })
 
     #if !os(Windows)
-    func testPhotoSelectionImportsOrderedMediaUpToLimit() throws {
+    func testPhotoSelectionImportsOrderedMediaAndKeepsTheOnesPastTheLimit() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -29,7 +29,7 @@ final class PortalFilePanelsTests: XCTestCase {
         bus.reply()
         let selection = [folder.appendingPathComponent("skip.pdf")] + sources + [extra]
         bus.respond(PortalFileChooserResponse(code: 0, uris: selection.map(\.absoluteString)))
-        XCTAssertEqual(photos.count, sources.count + 1)
+        XCTAssertEqual(photos.count, selection.count)
         XCTAssertNil(photos.removeFirst().copy(into: folder) { XCTAssertNil($0) })
         for (index, (photo, source)) in zip(photos, sources).enumerated() {
             let expected = Data([UInt8(index)])

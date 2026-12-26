@@ -237,7 +237,7 @@ public final class MemoryPasteboard: PlatformPasteboard {
     public func data(forType type: PlatformPasteboardType) -> Data? { lock.withLock { items[type] } }
 
     public func availableType(from types: [PlatformPasteboardType]) -> PlatformPasteboardType? {
-        lock.withLock { types.first { items[$0] != nil } }
+        lock.withLock { types.first(where: declared.contains) }
     }
 
     public func writeFileURLs(_ urls: [URL]) -> Bool {

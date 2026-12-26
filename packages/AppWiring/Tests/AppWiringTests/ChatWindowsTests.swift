@@ -37,11 +37,6 @@ final class ChatWindowsTests: WiringTestCase {
 
     private static func person(_ id: Int64) -> PeerId { PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id)) }
 
-    private func user(_ id: PeerId, _ first: String, _ last: String) -> TelegramUser {
-        TelegramUser(id: id, accessHash: nil, firstName: first, lastName: last, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil,
-                     nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
-    }
-
     private func open(accounts count: Int) throws {
         for number in 0 ..< count {
             let context = number == 0 ? try account() : WiredAccount(try OfflineAccount.open(at: folder().path), window: window, environment: environment, navigation: navigation)
@@ -130,7 +125,7 @@ final class ChatWindowsTests: WiringTestCase {
 
     func testTheTitleNamesTheChatAndTheAccount() throws {
         try open(accounts: 1)
-        let people = [user(OfflineAccount.ownId, "Owner", "One"), user(friend, "Ada", "Lovelace")]
+        let people = [user(OfflineAccount.ownId.toInt64(), "Owner", "One"), user(friend.toInt64(), "Ada", "Lovelace")]
         _ = parents[0].account.postbox.transaction { updatePeersCustom(transaction: $0, peers: people, update: { $1 }) }.start()
         request(friend)
         request(OfflineAccount.ownId)

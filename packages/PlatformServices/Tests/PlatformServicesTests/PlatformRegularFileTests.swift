@@ -9,17 +9,8 @@ import Glibc
 import Musl
 #endif
 
-final class PlatformRegularFileTests: XCTestCase {
+final class PlatformRegularFileTests: FolderTestCase {
     private let files = Platform.headless().regularFiles
-    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-
-    override func setUpWithError() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    }
-
-    override func tearDownWithError() throws {
-        try FileManager.default.removeItem(at: root)
-    }
 
     func testARangeIsReadThroughALinkOnlyWhenTheCallerAsksForIt() throws {
         let file = root.appendingPathComponent("font.ttf"), link = root.appendingPathComponent("link.ttf")

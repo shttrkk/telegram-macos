@@ -207,20 +207,17 @@ public extension OpenPanelPhotoPicker {
         return open(request, host: .sheet(window: window)) { result in
             guard case let .chosen(urls) = result else { return completion([]) }
             let app = Platform.current.application
-            var photos: [PlatformPhoto] = []
-            for url in urls {
+            completion(urls.map { url in
                 let type = app.typeIdentifier(forFileExtension: url.pathExtension)
-                photos.append(PlatformFilePhoto(typeIdentifiers: type.map { [$0] } ?? []) { _, receive in
+                return PlatformFilePhoto(typeIdentifiers: type.map { [$0] } ?? []) { _, receive in
                     DispatchQueue.global(qos: .userInitiated).async {
                         let source = url.followingLinks
                         let attributes = try? FileManager.default.attributesOfItem(atPath: source.path)
                         receive(attributes?[.type] as? FileAttributeType == .typeRegular ? source : nil)
                     }
                     return nil
-                })
-                if photos.count == limit { break }
-            }
-            completion(photos)
+                }
+            })
         }
     }
 }

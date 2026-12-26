@@ -5,17 +5,8 @@ import XCTest
 import WinSDK
 #endif
 
-final class PlatformOpenFileTests: XCTestCase {
+final class PlatformOpenFileTests: FolderTestCase {
     private let files = Platform.headless().regularFiles
-    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-
-    override func setUpWithError() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    }
-
-    override func tearDownWithError() throws {
-        try FileManager.default.removeItem(at: root)
-    }
 
     private func write(_ bytes: [UInt8], _ path: String) throws -> URL {
         let url = root.appendingPathComponent(path)

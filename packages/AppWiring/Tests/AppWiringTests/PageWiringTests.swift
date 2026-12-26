@@ -58,8 +58,7 @@ final class PageWiringTests: WiringTestCase {
         let todo = try XCTUnwrap(sent.first as? TelegramMediaTodo)
         XCTAssertEqual([todo.text] + todo.items.map(\.text), ["Trip", "Pack"])
         XCTAssertEqual(todo.flags, .othersCanAppend)
-        XCTAssertNotNil(LoomScreens.modal("chat.export", context: context, native: ["peer": TelegramUser(id: context.peerId, accessHash: nil, firstName: "Anna", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil,
-            nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)]))
+        XCTAssertNotNil(LoomScreens.modal("chat.export", context: context, native: ["peer": user(context.peerId.toInt64(), "Anna")]))
         let invoice = TelegramMediaInvoice(title: "Shoes", description: "", photo: nil, receiptMessageId: nil, currency: "USD", totalAmount: 1, startParam: "", extendedMedia: nil, subscriptionPeriod: nil, flags: [], version: 0)
         let receipt = try XCTUnwrap(LoomScreens.modal("payments.receipt", context: context, native: ["peerId": context.peerId, "invoice": invoice]))
         XCTAssertEqual(receipt.screen.slotValue("invoiceTitle"), "Shoes")

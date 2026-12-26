@@ -52,12 +52,6 @@ final class SpotlightContextTests: XCTestCase {
         (accounts, manager) = ([], nil)
     }
 
-    private func user(_ id: Int64, _ name: String) -> TelegramUser {
-        TelegramUser(id: PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(id)), accessHash: nil, firstName: name, lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil,
-                     restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil,
-                     subscriberCount: nil, verificationIconFileId: nil)
-    }
-
     private func value<T>(_ signal: Signal<T, NoError>) throws -> T {
         let ready = expectation(description: "value")
         var result: T?
