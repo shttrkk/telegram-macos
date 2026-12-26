@@ -38,12 +38,8 @@ final class StartNotifications {
             self?.listener.showNotificationsOutOfFocus = settings.showNotificationsOutOfFocus
             _ = requestsAttention.swap(settings.requestUserAttention)
         }))
-        subscriptions.add((accounts.states |> deliverOnMainQueue).start(next: { [weak self] in self?.follow($0) }))
+        subscriptions.add((accounts.states |> deliverOnMainQueue).start(next: { [weak self] state in self?.listener.updateAccounts((state.primary, state.accounts.map { ($0.0, $0.1) })) }))
     }
 
     deinit { subscriptions.dispose() }
-
-    private func follow(_ state: OpenAccounts.State) {
-        listener.updateAccounts((state.primary, state.accounts.map { ($0.0, $0.1) }))
-    }
 }

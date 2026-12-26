@@ -74,9 +74,31 @@ public final class AppNotifications: PlatformNotificationsDelegate {
             guard !host.isLocked() else { return host.whenUnlocked {} }
             reply(text, to: userInfo)
         case .dismissedWithButton:
-            guard !host.isLocked(), let target = notificationReadTarget(userInfo), let account = host.account(target.accountId) else { return }
-            _ = TelegramEngine(account: account).messages.applyMaxReadIndexInteractively(index: target.index).start()
+            if !host.isLocked() { markAsRead(userInfo) }
         }
+    }
+
+    private func markAsRead(_ userInfo: [String: Any]) {
+        guard case let .message(accountId, id, _, _)? = NotificationOpening(userInfo), let account = host.account(accountId) else { return }
+        let messages = TelegramEngine(account: account).messages
+        _ = (account.postbox.transaction { transaction -> (MessageIndex, [NotificationRead])? in
+            guard let message = transaction.getMessage(id) else { return nil }
+            let newest = message.threadId.flatMap { transaction.getMessageHistoryThreadTopMessage(peerId: id.peerId, threadId: $0, namespaces: [id.namespace]) }
+            return (message.index, notificationReads(message, isNewestInTopic: newest == message.index))
+        } |> deliverOnMainQueue).start(next: { found in
+            guard let (index, reads) = found else { return }
+            for read in reads {
+                switch read {
+                case .chat: _ = messages.applyMaxReadIndexInteractively(index: index).start()
+                case let .wholeTopic(threadId): _ = messages.markForumThreadAsRead(peerId: id.peerId, threadId: threadId).start()
+                case let .topic(threadId):
+                    let topic = ChatReplyThreadMessage(peerId: id.peerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: true, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)
+                    ReplyThreadHistoryContext(account: account, peerId: id.peerId, data: topic).applyMaxReadIndex(messageIndex: index)
+                case .mention: account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: [id])
+                case .reaction: account.viewTracker.updateMarkReactionsAndVotesSeenForMessageIds(messageIds: [id])
+                }
+            }
+        })
     }
 
     private func requestAttention() {
