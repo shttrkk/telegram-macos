@@ -1,5 +1,6 @@
 import AppAnalytics
 import AppWiring
+import ChatListUI
 import ColorPalette
 import Foundation
 import InputDataUI
@@ -111,6 +112,7 @@ final class PortableActionWiringTests: WiringTestCase {
         AppHooks.install { nil }
         AppHooks.installProfile()
         XCTAssertTrue(AppActions.isRegistered(.peerInfoMakeInviteLinksManager) && AppActions.isRegistered(.peerInfoOpenFragment))
+        XCTAssertTrue((PeerInfoSession<WiredAccount>.self as Any.Type) is ChatListPeerInfoController.Type)
 
         let context = try account()
         let channelId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(77))

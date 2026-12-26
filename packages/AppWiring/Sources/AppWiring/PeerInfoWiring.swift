@@ -28,6 +28,7 @@ import WebAppUI
 
 extension PeerMediaPhotosPage: @retroactive PeerInfoMediaPhotosSearchable {}
 extension GiftAlbumAssets: @retroactive PeerInfoGiftAlbums {}
+extension PeerInfoSession: @retroactive ChatListPeerInfoController {}
 
 extension StoryMediaSession: @retroactive PeerMediaMyStoriesPage, @retroactive PeerInfoStoryMediaController {
     public func setPeerInfoProfileTheme(_ colors: PeerInfoStoryMediaColors?) {
