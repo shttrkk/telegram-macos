@@ -536,14 +536,14 @@ final class WindowsAudioTests: XCTestCase {
 
     func testTimeStretcherPreservesPitchAndMatchesPlaybackRate() {
         let format = PlatformPCMFormat(sampleRate: 44100, channels: 2)
-        for speed in [0.5, 1.5, 2.0] {
+        for speed in [0.2, 0.5, 1.5, 2.0] {
             let source = SinePCMSource(sampleRate: format.sampleRate, channels: format.channels, frequency: 440, amplitude: 18000)
             let processor = WindowsPCMProcessor(format: format)
             let chunkFrames = 882
             let chunkBytes = chunkFrames * format.bytesPerFrame
             var buffer = [UInt8](repeating: 0, count: chunkBytes)
             var monoOutput: [Int16] = []
-            let iterations = 40
+            let iterations = 200
             for _ in 0 ..< iterations {
                 processor.render(into: &buffer, count: chunkBytes, speed: speed, gain: 1.0, source: source)
                 let decoded = decodeInt16(buffer)

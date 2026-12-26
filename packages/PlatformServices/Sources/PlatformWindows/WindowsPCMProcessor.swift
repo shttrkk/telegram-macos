@@ -2,7 +2,7 @@ import Foundation
 import PlatformServices
 
 final class WindowsPCMProcessor {
-    static let minimumSpeed = 0.25
+    static let minimumSpeed = 0.2
     static let maximumSpeed = 4.0
     static let maximumGain: Float = 4.0
 
