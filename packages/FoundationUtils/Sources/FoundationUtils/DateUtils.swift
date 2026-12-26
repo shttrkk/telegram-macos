@@ -10,16 +10,8 @@ public enum DateUtils {
         let separator: String
         let monthFirst: Bool
 
-        init(locale: Locale = SystemLanguage.formats) {
-            #if os(macOS)
-            let formatter = DateFormatter()
-            (formatter.locale, formatter.dateStyle, formatter.timeStyle) = (locale, .none, .medium)
-            let time = formatter.string(from: Date())
-            let halves: [String?] = [formatter.amSymbol, formatter.pmSymbol]
-            uses12hFormat = halves.contains { half in half.map { time.contains($0) } ?? false }
-            #else
+        init(locale: Locale) {
             uses12hFormat = DateFormatter.dateFormat(fromTemplate: "jmm", options: 0, locale: locale)?.contains("a") ?? false
-            #endif
             let date = DateFormatter.dateFormat(fromTemplate: "MdY", options: 0, locale: locale) ?? ""
             let separator = [".", "/", "-"].first(where: date.contains) ?? "."
             monthFirst = date.contains("M\(separator)d")
@@ -27,7 +19,8 @@ public enum DateUtils {
         }
     }
 
-    private static let format = Format()
+    private static let formats = SystemFormats { Format(locale: $0) }
+    private static var format: Format { formats.value }
     private static var localize: (String) -> String? = { _ in nil }
 
     public static func setDateLocalizationFunc(_ localize: @escaping (String) -> String?) { self.localize = localize }
@@ -104,7 +97,7 @@ public enum DateUtils {
     }
 
     private static func day(_ date: tm) -> String {
-        let month = date.tm_mon + 1, year = padded(date.tm_year - 100)
+        let format = Self.format, month = date.tm_mon + 1, year = padded(date.tm_year - 100)
         return (format.monthFirst ? ["\(month)", "\(date.tm_mday)", year] : ["\(date.tm_mday)", padded(month), year]).joined(separator: format.separator)
     }
 }

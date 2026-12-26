@@ -269,8 +269,11 @@ on change(name) {
     if name == "staking" && stakingAll && !stakingBusy && stakingMaximum(staking) > 0 && stakingMaximum(staking) != data.amount {
         stakeAll(stakingMaximum(staking))
     }
-    if name == "locale" && data.ready { appliedRevision = -1 }
     if name == "data" || (name == "locale" && data.ready) { syncForm() }
+    if name == "locale" && data.ready {
+        amountText = amountMarked(amountText, locale.decimalSeparator)
+        amountRestart()
+    }
     if name == "recipientSince" {
         syncRecipientPlan()
     }
