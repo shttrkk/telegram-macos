@@ -139,11 +139,7 @@ final class AuthorizedApplicationContext: NSObject {
         panes.layoutWillChange = { [weak self] in self?.splitViewDidNeedSwapToLayout(state: $0) }
         panes.bind { [weak self] in self?.appearance.turnWallpaper() }
         observeWindow(context, window: window)
-        subscriptions.add(showLimitedAccountNotices(context) { [weak context] in
-            context != nil && appDelegate?.currentContext === context
-        })
         installShortcuts(context, window: window)
-        subscriptions.add(applyUpdateTextIfNeeded(context.account.postbox).start())
         if let folders { panes.show(folders, layout: context.layout) }
         split.layout()
         panes.prepare(launchSettings.navigation)
@@ -152,7 +148,7 @@ final class AuthorizedApplicationContext: NSObject {
     }
 
     private func observeWindow(_ context: AccountContext, window: Window) {
-        context.follow(in: window)
+        context.follow(in: window) { [weak context] in context != nil && appDelegate?.currentContext === context }
         LoomPopovers.closeAll(in: context.window)
         LoomModals.closeAll(in: context.window)
         LoomMenuPresenter.closeAll()
