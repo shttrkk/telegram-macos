@@ -113,3 +113,11 @@ test "missing capture selections with default-first inventory keep the default" 
     expect(state("devices").selected.input == "mic-saved" && state("devices").selected.camera == "cam-saved")
     expectCall("calls.setDevice", count: 0)
 }
+
+test "covering the page unmounts the camera feed without collapsing its frame and returning restores it" {
+    expect(element("cameraFeed").exists && element("cameraLoading").exists)
+    handle("willDisappear")
+    expect(!element("cameraFeed").exists && !element("cameraLoading").exists && element("cameraPreview").frame.height == 220)
+    handle("willAppear")
+    expect(element("cameraFeed").exists && element("cameraLoading").exists)
+}

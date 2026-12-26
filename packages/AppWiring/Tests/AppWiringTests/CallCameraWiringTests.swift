@@ -2,6 +2,7 @@ import AppWiring
 import InputDataUI
 import LoomCompiler
 import LoomCore
+import LoomNavigation
 import LoomUI
 import PlatformServices
 import XCTest
@@ -30,7 +31,7 @@ final class CallCameraWiringTests: XCTestCase {
         }
 
         AppHooks.install { nil }
-        let layers = try XCTUnwrap(LoomScreenConfiguration.layerSources["callCamera"])
+        let layers = try XCTUnwrap(LoomScreenConfiguration.layerSources["callCamera"]), window = LoomViewWindow(size: CGSize(width: 200, height: 100))
         var shown: SimpleLayer?
         var page: LoomView? = LoomView(document: try LoomCompiler.compile("Media(\"camera:front\").frame(width: 200, height: 100)"), frame: CGRect(x: 0, y: 0, width: 200, height: 100), layers: { element in
             let hosted = layers(element)
@@ -38,15 +39,17 @@ final class CallCameraWiringTests: XCTestCase {
             return hosted
         }, trust: .app)
         page?.updateNow()
-        XCTAssertEqual(shown?.bounds.size, CGSize(width: 200, height: 100))
-        XCTAssertEqual(shown?.contentsGravity, .resizeAspectFill)
-
-        send?(.frame(try XCTUnwrap(PlatformVideoFrame(width: 2, height: 2, planes: [16, 235, 16, 235, 128, 128])), timestampNanoseconds: 1))
-        XCTAssertNotNil(shown?.contents)
-        XCTAssertEqual(closed, 0)
-
-        shown = nil
-        page = nil
-        XCTAssertEqual(closed, 1)
+        XCTAssertTrue(send == nil && shown?.bounds.size == CGSize(width: 200, height: 100) && shown?.contentsGravity == .resizeAspectFill)
+        window.root.addSubview(try XCTUnwrap(page))
+        window.isKeyWindow = false
+        let frame = try XCTUnwrap(PlatformVideoFrame(width: 2, height: 2, planes: [16, 235, 16, 235, 128, 128]))
+        for (step, (minimized, stops)) in [(false, 0), (true, 1), (false, 1)].enumerated() {
+            window.isMiniaturized = minimized
+            send?(.frame(frame, timestampNanoseconds: Int64(step + 1)))
+            XCTAssertTrue(closed == stops && (shown?.contents != nil) == !minimized)
+        }
+        page?.removeFromSuperview()
+        (shown, page) = (nil, nil)
+        XCTAssertEqual(closed, 2)
     }
 }
