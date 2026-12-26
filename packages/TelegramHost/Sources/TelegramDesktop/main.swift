@@ -103,7 +103,6 @@ do {
     program.staysInTray = true
     #if os(Windows)
     WindowsTimeZone.repairCurrent()
-    Platform.current.workspace.becomeDefaultApplication(toOpenURLsWithScheme: "tg")
     #endif
     #if os(Linux)
     LinuxPlatform.install(searchProvider: (busName: StartSearch.busName, objectPath: StartSearch.objectPath))
