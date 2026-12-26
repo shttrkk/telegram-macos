@@ -765,9 +765,7 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
     private func updateTokenStep(_ token: AuthTransferExportedToken?, state: State) {
         qrToken = token?.value.base64EncodedString()
         qrUpdatedAt = ProcessInfo.processInfo.systemUptime
-        #if APP_STORE || os(Linux) || os(Android) || os(Windows)
         qrPasskey = passkeyAvailable(in: state)
-        #endif
         qrReady = true
         publishQrStep()
     }
@@ -863,7 +861,8 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
                     "passkeyAvailable": .bool(passkeyAvailable(in: state)),
                     "appName": .string(hooks.appName),
                     "countries": hooks.countries(state.countries),
-                    "region": .string(SystemLanguage.formats.regionCode ?? "US"),
+                    "country": .string(SystemLanguage.country ?? ""),
+                    "region": .string(SystemLanguage.country(of: SystemLanguage.formats.regionCode) ?? "US"),
                     "entry": entry,
                     "external": .string(phoneNumber),
                 ]
@@ -880,7 +879,7 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
                     stepStates["emailSetup"]?.set(.record([
                         "ready": .bool(true),
                         "locked": .bool(state.locked),
-                        "error": .string(state.emailSetupError.map(Self.sendEmailErrorName) ?? ""),
+                        "error": .string(state.emailSetupError.map { String(describing: $0) } ?? ""),
                         "errorRevision": .int(rev),
                     ]))
                 case .word, .phrase:
@@ -895,7 +894,7 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
                     stepStates["word"]?.set(.record([
                         "ready": .bool(true),
                         "locked": .bool(state.locked),
-                        "error": .string(state.codeError.map(Self.verificationErrorName) ?? ""),
+                        "error": .string(state.codeError.map { String(describing: $0) } ?? ""),
                         "errorRevision": .int(rev),
                         "kind": kind.map(Value.string) ?? .null,
                         "startsWith": startsWith.map(Value.string) ?? .null,
@@ -923,14 +922,14 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
                     stepStates["code"]?.set(.record([
                         "ready": .bool(true),
                         "locked": .bool(state.locked),
-                        "error": state.codeError.map { .string(Self.verificationErrorName($0)) } ?? .null,
+                        "error": state.codeError.map { .string(String(describing: $0)) } ?? .null,
                         "errorRevision": .int(rev),
                         "kind": .string(kind),
                         "length": length.map { .int(Int($0)) } ?? .null,
                         "number": .string(hooks.formatPhone(number)),
                         "emailPattern": emailPattern.map(Value.string) ?? .null,
                         "fragmentUrl": fragmentUrl.map(Value.string) ?? .null,
-                        "nextType": nextType.map { .string(Self.nextTypeName($0)) } ?? .null,
+                        "nextType": nextType.map { .string(String(describing: $0)) } ?? .null,
                         "countdownStart": .double(countdownStart),
                         "timeout": timeout.map { .int(Int($0)) } ?? .null,
                     ]))
@@ -1107,53 +1106,14 @@ public final class LoomAppDataAuthBackend: LoomAppDataBackend {
         }, error: { [weak self] error in
             guard let self else { return }
             self.updateState { $0.locked = false }
-            self.publishPrompt("refused", value: Self.verificationErrorName(error))
+            self.publishPrompt("refused", value: String(describing: error))
         }))
-    }
-
-    static func verificationErrorName(_ error: AuthorizationCodeVerificationError) -> String {
-        switch error {
-        case .limitExceeded: return "limitExceeded"
-        case .invalidCode: return "invalidCode"
-        case .invalidEmailToken: return "invalidEmailToken"
-        case .generic: return "generic"
-        case .codeExpired: return "codeExpired"
-        case .invalidEmailAddress: return "invalidEmailAddress"
-        }
-    }
-
-    static func nextTypeName(_ type: AuthorizationCodeNextType) -> String {
-        switch type {
-        case .call: return "call"
-        case .sms: return "sms"
-        case .flashCall: return "flashCall"
-        case .missedCall: return "missedCall"
-        case .fragment: return "fragment"
-        }
-    }
-
-    static func sendEmailErrorName(_ error: AuthorizationSendEmailCodeError) -> String {
-        switch error {
-        case .limitExceeded: return "limitExceeded"
-        case .invalidEmail: return "invalidEmail"
-        case .emailNotAllowed: return "emailNotAllowed"
-        case .codeExpired: return "codeExpired"
-        case .generic: return "generic"
-        case .timeout: return "timeout"
-        }
     }
 
     private static let expiredCode = "PHONE_CODE_EXPIRED"
 
     static func requestErrorName(_ error: AuthorizationCodeRequestError) -> String {
-        switch error {
-        case .invalidPhoneNumber: return "invalidPhoneNumber"
-        case .limitExceeded: return "limitExceeded"
-        case .phoneBanned: return "phoneBanned"
-        case let .generic(info): return info?.1 == expiredCode ? "codeExpired" : "generic"
-        case .phoneLimitExceeded: return "phoneLimitExceeded"
-        case .timeout: return "timeout"
-        case .appOutdated: return "appOutdated"
-        }
+        if case let .generic(info) = error { return info?.1 == expiredCode ? "codeExpired" : "generic" }
+        return String(describing: error)
     }
 }

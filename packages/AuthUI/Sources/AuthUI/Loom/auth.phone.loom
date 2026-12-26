@@ -10,7 +10,7 @@ import text
 import ui
 import refusals from "telegram:refusals"
 
-state data = ["ready": false, "locked": false, "error": "", "qrEnabled": false, "passkeyAvailable": false, "appName": "", "countries": [], "region": "", "entry": nil, "external": ""] from auth.step("phone")
+state data = ["ready": false, "locked": false, "error": "", "qrEnabled": false, "passkeyAvailable": false, "appName": "", "countries": [], "country": "", "region": "", "entry": nil, "external": ""] from auth.step("phone")
 state lastError = ""
 state code = "+"
 state number = ""
@@ -147,7 +147,7 @@ func useCountries() {
             if number != "" { setNumber(formatted(digits(number), dialing)) }
         }
     } else if count(data.countries) > 0 && !edited {
-        select(first(data.countries, item => item.id == data.region), nil)
+        select(first(data.countries, item => item.id == data.country) ?? first(data.countries, item => item.id == data.region), nil)
         code = dialing == nil ? "+" : "+" + dialing.code
     } else if count(data.countries) > 0 && digits(code) != "" {
         processCode()

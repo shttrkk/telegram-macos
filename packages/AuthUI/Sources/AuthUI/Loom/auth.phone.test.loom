@@ -209,3 +209,29 @@ test "Next accepts a full international number without a country list" {
     key("return")
     expectCall("auth.submitPhone", args: ["+4930123456"])
 }
+
+test "the country of the system comes before the format and yields to a fallback or known number" {
+    set(country: nil, dialing: nil, resolved: false, code: "+")
+    set(data: ["ready": true, "locked": false, "error": "", "qrEnabled": true, "passkeyAvailable": false, "appName": "Telegram", "country": "DE", "region": "US", "entry": nil, "external": "", "countries": [
+        ["id": "DE", "flag": "🇩🇪", "name": "Germany", "sortName": "germany", "englishName": "Germany", "hidden": false, "codes": [["code": "49", "patterns": [], "prefixes": []]]],
+        ["id": "US", "flag": "🇺🇸", "name": "United States", "sortName": "united states", "englishName": "United States", "hidden": false, "codes": [["code": "1", "patterns": [], "prefixes": []]]]
+    ]])
+    handle("change", args: ["data"])
+    expect(state("country").id == "DE" && state("code") == "+49")
+    set(country: nil, dialing: nil, resolved: false, usedCountries: [], code: "+", data: [...data, "country": "AQ"])
+    handle("change", args: ["data"])
+    expect(state("country").id == "US" && state("code") == "+1")
+    set(country: nil, dialing: nil, resolved: false, usedCountries: [], code: "+", data: [...data, "country": "DE", "entry": ["code": 1, "number": "2025550123"]])
+    handle("change", args: ["data"])
+    expect(state("country").id == "US" && state("code") == "+1" && state("number") == "2025550123")
+    set(country: nil, dialing: nil, resolved: false, edited: false, usedCountries: [], usedEntry: nil, usedExternal: "", code: "+", number: "", shownNumber: "", data: [...data, "entry": nil, "external": "+12025550123"])
+    handle("change", args: ["data"])
+    expect(state("country").id == "US" && state("code") == "+1" && state("number") == "2025550123")
+    set(country: nil, dialing: nil, resolved: false, edited: false, usedCountries: [], usedEntry: nil, usedExternal: "", code: "+", number: "", shownNumber: "", data: [...data, "external": ""])
+    handle("change", args: ["data"])
+    expect(state("country").id == "DE" && state("code") == "+49")
+    handle("countryPicked", args: ["US"])
+    set(data: [...data, "countries": [data.countries[1], data.countries[0]]])
+    handle("change", args: ["data"])
+    expect(state("country").id == "US" && state("code") == "+1")
+}

@@ -77,6 +77,20 @@ final class SystemLanguageTests: XCTestCase {
         for name in ["", "C", "POSIX", "ru", "../../RU", "en-US\r\nX"] { XCTAssertEqual(formats("en-US", name), "en-US", name) }
     }
 
+    func testTheCountryPrefersTwoLettersOverNumbersAndEmptyNames() {
+        XCTAssertEqual(SystemLanguage.country(of: "DE", fallback: "US"), "DE")
+        XCTAssertEqual(SystemLanguage.country(of: "de", fallback: "US"), "DE")
+        for invalid in [nil, "", "001", "419", "USA", "12", "ДЕ"] {
+            XCTAssertEqual(SystemLanguage.country(of: invalid, fallback: "US"), "US", invalid ?? "nil")
+        }
+        XCTAssertEqual(SystemLanguage.country(of: "001", fallback: "de"), "DE")
+        XCTAssertNil(SystemLanguage.country(of: "001", fallback: "001"))
+        XCTAssertNil(SystemLanguage.country(of: "", fallback: nil))
+        #if !os(Windows)
+        XCTAssertEqual(SystemLanguage.country, SystemLanguage.country(of: SystemLanguage.formats.regionCode))
+        #endif
+    }
+
     func testTheEnvironmentNamesTheRegionOfTheFormats() {
         func formats(_ environment: [String: String]) -> String { SystemLanguage(environment: environment).formatsIdentifier }
         XCTAssertEqual(formats(["LANG": "en_US.UTF-8", "LC_TIME": "ru_RU.UTF-8"]), "en-RU")
@@ -156,6 +170,10 @@ final class SystemLanguageTests: XCTestCase {
     func testWindowsNamesARegion() {
         XCTAssertNotNil(SystemLanguage.current.locale.regionCode)
         XCTAssertNotEqual(SystemLanguage.current.locale.regionCode, "001")
+        var geo = [WCHAR](repeating: 0, count: Int(LOCALE_NAME_MAX_LENGTH))
+        let name = GetUserDefaultGeoName(&geo, LOCALE_NAME_MAX_LENGTH) > 0 ? String(decoding: geo.prefix { $0 != 0 }, as: UTF16.self) : ""
+        XCTAssertEqual(SystemLanguage.country, SystemLanguage.country(of: name, fallback: SystemLanguage.formats.regionCode))
+        XCTAssertEqual(SystemLanguage.country?.count, 2)
     }
     #endif
 }

@@ -30,6 +30,18 @@ public struct SystemLanguage: Equatable {
         #endif
     }
 
+    public static var country: String? {
+        #if os(Windows)
+        country(of: countryName(), fallback: formats.regionCode)
+        #else
+        country(of: formats.regionCode)
+        #endif
+    }
+
+    public static func country(of preferred: String?, fallback: String? = nil) -> String? {
+        [preferred, fallback].compactMap { $0 }.first { $0.count == 2 && $0.allSatisfy { $0.isASCII && $0.isLetter } }?.uppercased()
+    }
+
     public let languages: [String]
     public let identifier: String
     public let formatsIdentifier: String
@@ -114,16 +126,18 @@ public struct SystemLanguage: Equatable {
         return text.split(separator: 0).map { String(decoding: $0, as: UTF16.self) }
     }
 
-    private static func formatsName() -> String {
-        var text = [WCHAR](repeating: 0, count: Int(LOCALE_NAME_MAX_LENGTH))
-        guard GetUserDefaultLocaleName(&text, LOCALE_NAME_MAX_LENGTH) > 0 else { return "" }
+    private static func wideText(_ capacity: Int32, _ read: (inout [WCHAR], Int32) -> Int32) -> String {
+        var text = [WCHAR](repeating: 0, count: Int(capacity))
+        guard read(&text, capacity) > 0 else { return "" }
         return String(decoding: text.prefix { $0 != 0 }, as: UTF16.self)
     }
 
+    private static func formatsName() -> String { wideText(LOCALE_NAME_MAX_LENGTH) { GetUserDefaultLocaleName(&$0, $1) } }
+    private static func countryName() -> String { wideText(LOCALE_NAME_MAX_LENGTH) { GetUserDefaultGeoName(&$0, $1) } }
+
     private static func hoursName() -> String {
-        var text = [WCHAR](repeating: 0, count: 80)
-        guard GetLocaleInfoEx(nil, LCTYPE(LOCALE_SSHORTTIME), &text, 80) > 1 else { return "" }
-        return text.contains(WCHAR(UInt8(ascii: "H"))) ? "h23" : "h12"
+        let text = wideText(80) { GetLocaleInfoEx(nil, LCTYPE(LOCALE_SSHORTTIME), &$0, $1) }
+        return text.isEmpty ? "" : text.contains("H") ? "h23" : "h12"
     }
     #endif
 }
