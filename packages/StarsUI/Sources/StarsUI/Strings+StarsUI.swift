@@ -36,15 +36,6 @@ enum L {
         static var giftLocked: String { Localization.translate(key: "GiftingController.GiftLocked", hash: 0xcd3c5a9eb2c9cfc5) }
     }
 
-    enum inApp {
-        static var linksOpenLink: String { Localization.translate(key: "InApp.Links.OpenLink", hash: 0x78e2a747e716508c) }
-        static var linksOpenLinkTitle: String { Localization.translate(key: "InApp.Links.OpenLinkTitle", hash: 0xeb10e8cc5797b9c2) }
-    }
-
-    enum lockdown {
-        static var blockedLinks: String { Localization.translate(key: "Lockdown.Blocked.Links", hash: 0xeb51c22cd5b85241) }
-    }
-
     enum login {
         static var floodWait: String { Localization.translate(key: "Login.FloodWait", hash: 0xc8e5542949e8898c) }
     }

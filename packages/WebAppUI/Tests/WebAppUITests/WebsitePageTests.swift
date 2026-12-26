@@ -90,6 +90,7 @@ final class WebsitePageTests: WebPageTestCase {
 
     func testOnlyAMissingPageShowsTheErrorScreen() throws {
         try open()
+        view.host = window.contentView
         for (error, expected) in [(PlatformWebLoadError.hostNotFound, true), (.other, false), (.fileNotFound, true), (.cancelled, false), (.interrupted, true)] {
             view.send(.failed(error, isCommitted: false))
             XCTAssertEqual(state.error == .generic, expected, "\(error)")
@@ -98,6 +99,9 @@ final class WebsitePageTests: WebPageTestCase {
         XCTAssertEqual(state.error, .generic)
         view.send(.committed(nil))
         XCTAssertNil(state.error)
+        view.host = nil
+        view.send(.failed(.other, isCommitted: false))
+        XCTAssertEqual(state.error, .generic)
     }
 
     func testLinksFollowTheLinkRuleAndPopupsBecomeTabsOrLinks() throws {

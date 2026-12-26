@@ -160,7 +160,7 @@ final class WebsiteSession: BrowserPage, MiniAppAgentPage {
         case let .decide(request, reply): decide(request, reply)
         case .committed: pageChanged()
         case .finished: pageLoaded()
-        case let .failed(error, isCommitted): if !isCommitted { currentState.error = [.hostNotFound, .fileNotFound, .interrupted].contains(error) ? .generic : nil }
+        case let .failed(error, isCommitted): if !isCommitted { currentState.error = webView.host == nil || [.hostNotFound, .fileNotFound, .interrupted].contains(error) ? .generic : nil }
         case let .message(message):
             if message.isMainFrame, message.fields["eventName"] == "oauth_request" { receiveLogin(message.fields["url"]) }
         case let .title(title): currentState.title = title

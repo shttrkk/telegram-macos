@@ -206,7 +206,17 @@ final class WebappBrowserTests: WebPageTestCase {
         try show("one")
         XCTAssertEqual(tabs.map(\.loadingState), [.error(.generic)])
         XCTAssertEqual(record("tabs").flatMap(\.asList)?.count, 1)
+        XCTAssertEqual(record("blocksPages"), false)
         XCTAssertEqual(webViews.views.count, 0)
+    }
+
+    func testATabTheEngineCannotOpenUnderLockdownSaysSo() throws {
+        webViews.opensLockedDownPages = false
+        lockdown([.advancedWebFeatures: .never])
+        try show("one")
+        XCTAssertEqual(record("blocksPages"), true)
+        try page("one").send(.failed(.other, isCommitted: false))
+        wait { record("tabs").flatMap(\.asList)?.first?.asRecord?["pageError"] == true }
     }
 
     func testAMiniAppTabWaitsForItsRequest() throws {
