@@ -3,6 +3,7 @@ import Foundation
 import IsolatedBulk
 #endif
 import PlatformServices
+import TelegramRust
 
 public struct ImageDecodeRequest {
     public static let maximumEndedSessions = 16
@@ -36,90 +37,80 @@ public struct ImageDecodeRequest {
     }
 
     private init?(_ parts: IsolatedBulkMessage, source: Data) {
-        guard let request = IsolatedReader.read(parts.head, { try ImageDecodeRequest(&$0, source: source) }) else { return nil }
-        self = request
+        let raw = Array(parts.head), base = parts.head.startIndex
+        var packet = TelegramImageWireRequestPacket()
+        guard telegram_image_wire_decode_request(0, raw, raw.count, &packet, MemoryLayout<TelegramImageWireRequestPacket>.size) == TELEGRAM_RUST_DONE,
+              let format = ImageDecodeFormat(rawValue: Int(packet.request.format)) else { return nil }
+        let wire = packet.request, e = packet.ended_sessions, s = packet.slots
+        var options = ImageDecodeOptions(maxPixelSize: Int(wire.max_pixel_size), frameIndex: Int(wire.frame_index),
+                                         thumbnail: wire.thumbnail != 0, transform: wire.transform != 0,
+                                         incremental: wire.incremental != 0, probeOnly: wire.probe_only != 0, format: format)
+        (options.opaque, options.gifSession, options.webPSession) = (wire.opaque != 0, wire.gif_session != 0, wire.web_p_session != 0)
+        (options.preserveSourceColorSpace, options.preserveSourceBitDepth, restrictsFormats) = (wire.preserve_source_color_space != 0, wire.preserve_source_bit_depth != 0, wire.restricts_formats != 0)
+        if wire.has_size != 0 { options.size = CGSize(width: wire.width, height: wire.height) }
+        if wire.has_sticker_side != 0 { options.stickerSide = wire.sticker_side }
+        options.scale = wire.scale
+        if wire.has_background != 0 { options.backgroundRGBA = Array([wire.background.0, wire.background.1, wire.background.2, wire.background.3].prefix(Int(wire.background_count))) }
+        if wire.has_foreground != 0 { options.foregroundRGBA = Array([wire.foreground.0, wire.foreground.1, wire.foreground.2, wire.foreground.3].prefix(Int(wire.foreground_count))) }
+        if wire.has_profile != 0 { profile = parts.head.subdata(in: base + Int(wire.profile_offset) ..< base + Int(wire.profile_offset + wire.profile_length)) }
+        session = wire.session
+        endedSessions = wire.ended_session_count == 0 ? [] : Array([e.0, e.1, e.2, e.3, e.4, e.5, e.6, e.7, e.8, e.9, e.10, e.11, e.12, e.13, e.14, e.15].prefix(Int(wire.ended_session_count)))
+        if wire.slot_count > 0 {
+            options.svgSlots = [s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8, s.9, s.10, s.11, s.12, s.13, s.14, s.15].prefix(Int(wire.slot_count)).compactMap { (slot: TelegramImageWireSlot) in
+                ImageDecodeSVGSlot(pixels: parts.head[base + Int(slot.offset) ..< base + Int(slot.offset + slot.length)], width: Int(slot.width), height: Int(slot.height), pattern: slot.pattern != 0)
+            }
+            guard options.svgSlots.count == Int(wire.slot_count) else { return nil }
+        }
+        (self.options, self.source) = (options, source)
     }
 
     static func accepts(_ message: IsolatedMessage) -> Bool {
-        guard let parts = IsolatedBulkMessage(message), hasOnlyBytes(parts) else { return false }
-        return (1 ... ImageDecodeLimits.maximumInputBytes).contains(parts.count)
+        IsolatedBulkMessage(message).map { hasOnlyBytes($0) && (1 ... ImageDecodeLimits.maximumInputBytes).contains($0.count) } ?? false
+    }
+
+    private var wireRequest: TelegramImageWireRequest {
+        let bg = options.backgroundRGBA, fg = options.foregroundRGBA, bit: (Bool) -> UInt8 = { $0 ? 1 : 0 }
+        let rgba: ([Double]?) -> (Double, Double, Double, Double) = { ($0?.dropFirst(0).first ?? 0, $0?.dropFirst(1).first ?? 0, $0?.dropFirst(2).first ?? 0, $0?.dropFirst(3).first ?? 0) }
+        return TelegramImageWireRequest(
+            max_pixel_size: Int64(options.maxPixelSize), frame_index: Int64(options.frameIndex),
+            width: Double(options.size?.width ?? 0), height: Double(options.size?.height ?? 0),
+            sticker_side: options.stickerSide ?? 0, scale: options.scale, background: rgba(bg), foreground: rgba(fg),
+            session: session, profile_offset: 0, profile_length: UInt64(profile?.count ?? 0),
+            ended_session_count: UInt64(endedSessions.count), slot_count: UInt64(options.svgSlots.count), slot_bytes: UInt64(max(0, options.slotBytes)),
+            background_count: UInt32(bg?.count ?? 0), foreground_count: UInt32(fg?.count ?? 0), format: UInt8(options.format.rawValue),
+            thumbnail: bit(options.thumbnail), transform: bit(options.transform), incremental: bit(options.incremental), probe_only: bit(options.probeOnly),
+            opaque: bit(options.opaque), gif_session: bit(options.gifSession), web_p_session: bit(options.webPSession),
+            preserve_source_color_space: bit(options.preserveSourceColorSpace), preserve_source_bit_depth: bit(options.preserveSourceBitDepth),
+            restricts_formats: bit(restrictsFormats), has_size: bit(options.size != nil), has_sticker_side: bit(options.stickerSide != nil),
+            has_background: bit(bg != nil), has_foreground: bit(fg != nil), has_profile: bit(profile != nil))
     }
 
     public var hasValidOptions: Bool {
-        let maximum = options.maxPixelSize, format = options.format, scale = options.scale
-        guard maximum > 0, maximum <= ImageDecodeLimits.maximumSide, (0 ..< ImageDecodeLimits.maximumFrames).contains(options.frameIndex) else { return false }
-        let width = Double(options.outputSize.width), height = Double(options.outputSize.height), side = Double(ImageDecodeLimits.maximumSide)
-        guard width.isFinite, height.isFinite, scale.isFinite, width > 0, height > 0, scale > 0, scale <= 4, width * scale <= side, height * scale <= side else { return false }
-        if format != .automatic && format != .webP && format.pluginImageType == nil && !ImageDecodeLimits.validOutput(width: Int(ceil(width * scale)), height: Int(ceil(height * scale))) { return false }
-        guard options.svgSlots.count <= Self.maximumSlots, options.slotBytes <= 16 * 1024 * 1024, (1 ... 65536).contains(options.stickerSide ?? 512),
-              !options.preserveSourceColorSpace || profile == nil else { return false }
-        if format.pluginImageType != nil, !options.hasValidPluginImage(hasProfile: profile != nil) { return false }
-        if options.gifSession && (format != .automatic || options.incremental) { return false }
-        return !options.webPSession || ((format == .automatic || format == .webP) && !options.incremental && !options.gifSession)
+        var wire = wireRequest, none: [UInt8] = []
+        return telegram_image_wire_valid_request_options(0, &wire, MemoryLayout<TelegramImageWireRequest>.size, &none, 0) == TELEGRAM_RUST_DONE
     }
 
     public func validatedColorSpace() -> ImageDecodeColorSpace?? {
         guard hasValidOptions else { return nil }
-        guard let profile else { return .some(nil) }
-        return ImageDecodeColorSpace.cached(iccData: profile).map { .some($0) }
+        return profile.map { ImageDecodeColorSpace.cached(iccData: $0).map { .some($0) } } ?? .some(nil)
     }
 
     public var message: IsolatedMessage {
-        var head = IsolatedWriter()
-        head.put(Int64(options.maxPixelSize))
-        head.put(Int64(options.frameIndex))
-        head.put(UInt8(options.format.rawValue))
-        for flag in [options.thumbnail, options.transform, options.incremental, options.probeOnly, options.opaque, options.gifSession, options.webPSession,
-                     options.preserveSourceColorSpace, options.preserveSourceBitDepth, restrictsFormats] { head.put(flag) }
-        head.put(options.size) {
-            $0.put(Double($1.width))
-            $0.put(Double($1.height))
+        var wire = wireRequest
+        let bg = options.backgroundRGBA, fg = options.foregroundRGBA, wireSize = MemoryLayout<TelegramImageWireRequest>.size
+        let prefix = 37 + (options.size != nil ? 16 : 0) + (options.stickerSide != nil ? 8 : 0)
+        var head = Data(capacity: 96 + (profile?.count ?? 0) + endedSessions.count * 8 + options.slotBytes)
+        guard head.appendWire(prefix, { telegram_image_wire_encode_request(1, &wire, wireSize, &$0, prefix) }),
+              [bg, fg].allSatisfy({ c in head.appendWire(c.map { 5 + $0.count * 8 } ?? 1) { out in c.map { telegram_image_wire_encode_request(2, $0, $0.count * 8, &out, out.count) } ?? TELEGRAM_RUST_DONE } }),
+              head.appendWire(profile != nil ? 5 : 1, { telegram_image_wire_encode_request(3, &wire, wireSize, &$0, $0.count) }) else { return IsolatedMessage(Data()) }
+        if let profile { head.append(profile) }
+        guard head.appendWire(12 + endedSessions.count * 8, { telegram_image_wire_encode_request_ended(session, endedSessions, endedSessions.count * 8, &$0, $0.count) }),
+              head.appendWire(4, { telegram_image_wire_encode_request(4, &wire, wireSize, &$0, 4) }) else { return IsolatedMessage(Data()) }
+        for slot in options.svgSlots {
+            var wireSlot = TelegramImageWireSlot(width: Int64(slot.width), height: Int64(slot.height), offset: 0, length: UInt64(slot.pixels.count), pattern: slot.pattern ? 1 : 0)
+            guard head.appendWire(13, { telegram_image_wire_encode_request(5, &wireSlot, MemoryLayout<TelegramImageWireSlot>.size, &$0, 13) }) else { return IsolatedMessage(Data()) }
+            head.append(slot.pixels)
         }
-        head.put(options.stickerSide) { $0.put($1) }
-        head.put(options.scale)
-        for color in [options.backgroundRGBA, options.foregroundRGBA] { head.put(color) { $0.put($1) { $0.put($1) } } }
-        head.put(profile) { $0.put($1) }
-        head.put(session)
-        head.put(endedSessions) { $0.put($1) }
-        head.put(options.svgSlots) {
-            $0.put(UInt32(clamping: $1.width))
-            $0.put(UInt32(clamping: $1.height))
-            $0.put($1.pattern)
-            $0.put($1.pixels)
-        }
-        return IsolatedMessage(head: head.data, bulk: source)
-    }
-
-    private init(_ reader: inout IsolatedReader, source: Data) throws {
-        var options = ImageDecodeOptions(maxPixelSize: Int(try reader.integer(in: 1 ... Int64(ImageDecodeLimits.maximumSide))),
-                                         frameIndex: Int(try reader.integer(in: 0 ... Int64(ImageDecodeLimits.maximumFrames - 1))))
-        guard let format = ImageDecodeFormat(rawValue: Int(try reader.integer(UInt8.self))) else { throw IsolatedFailureCode.malformedInput }
-        options.format = format
-        options.thumbnail = try reader.bool()
-        options.transform = try reader.bool()
-        options.incremental = try reader.bool()
-        options.probeOnly = try reader.bool()
-        options.opaque = try reader.bool()
-        options.gifSession = try reader.bool()
-        options.webPSession = try reader.bool()
-        options.preserveSourceColorSpace = try reader.bool()
-        options.preserveSourceBitDepth = try reader.bool()
-        restrictsFormats = try reader.bool()
-        options.size = try reader.optional { CGSize(width: try $0.double(), height: try $0.double()) }
-        options.stickerSide = try reader.optional { try $0.double() }
-        options.scale = try reader.double()
-        options.backgroundRGBA = try reader.optional { try $0.array(maximum: 4) { try $0.double() } }
-        options.foregroundRGBA = try reader.optional { try $0.array(maximum: 4) { try $0.double() } }
-        profile = try reader.optional { try $0.bytes(maximum: ImageDecodeLimits.maximumColorSpaceBytes) }
-        session = try reader.integer()
-        endedSessions = try reader.array(maximum: Self.maximumEndedSessions) { try $0.integer() }
-        options.svgSlots = try reader.array(maximum: Self.maximumSlots) { reader in
-            let width = Int(try reader.integer(UInt32.self)), height = Int(try reader.integer(UInt32.self)), pattern = try reader.bool()
-            let pixels = try reader.slice(maximum: ImageDecodeSVGSlot.maximumBytes)
-            guard let slot = ImageDecodeSVGSlot(pixels: pixels, width: width, height: height, pattern: pattern) else { throw IsolatedFailureCode.malformedInput }
-            return slot
-        }
-        self.options = options
-        self.source = source
+        return IsolatedMessage(head: head, bulk: source)
     }
 }

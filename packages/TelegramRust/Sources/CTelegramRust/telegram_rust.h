@@ -556,4 +556,83 @@ TELEGRAM_RUST_ANSWER(telegram_sticker_key_paths);
 TelegramRustAnswer telegram_language_sentences(uint64_t id, const char *_Nonnull input, size_t count);
 uint32_t telegram_language_hypotheses(uint64_t id, const char *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
 
+typedef struct {
+    int64_t width;
+    int64_t height;
+    uint64_t offset;
+    uint64_t length;
+    uint64_t pattern;
+} TelegramImageWireSlot;
+
+typedef struct {
+    int64_t max_pixel_size;
+    int64_t frame_index;
+    double width;
+    double height;
+    double sticker_side;
+    double scale;
+    double background[4];
+    double foreground[4];
+    uint64_t session;
+    uint64_t profile_offset;
+    uint64_t profile_length;
+    uint64_t ended_session_count;
+    uint64_t slot_count;
+    uint64_t slot_bytes;
+    uint32_t background_count;
+    uint32_t foreground_count;
+    uint8_t format;
+    uint8_t thumbnail;
+    uint8_t transform;
+    uint8_t incremental;
+    uint8_t probe_only;
+    uint8_t opaque;
+    uint8_t gif_session;
+    uint8_t web_p_session;
+    uint8_t preserve_source_color_space;
+    uint8_t preserve_source_bit_depth;
+    uint8_t restricts_formats;
+    uint8_t has_size;
+    uint8_t has_sticker_side;
+    uint8_t has_background;
+    uint8_t has_foreground;
+    uint8_t has_profile;
+} TelegramImageWireRequest;
+
+typedef struct {
+    TelegramImageWireRequest request;
+    uint64_t ended_sessions[16];
+    TelegramImageWireSlot slots[16];
+} TelegramImageWireRequestPacket;
+
+typedef struct {
+    int64_t width;
+    int64_t height;
+    int64_t count;
+    int64_t orientation;
+    int64_t pixel_width;
+    int64_t pixel_height;
+    int64_t row_bytes;
+    uint64_t type_offset;
+    uint64_t type_length;
+    uint64_t color_space_offset;
+    uint64_t color_space_length;
+    int64_t named_color_space;
+    int64_t source_bits_per_component;
+    uint64_t properties_offset;
+    uint8_t opaque;
+    uint8_t has_type;
+    uint8_t has_color_space;
+    uint8_t has_named_color_space;
+    uint8_t has_source_bits_per_component;
+    uint8_t reserved[3];
+} TelegramImageWireReplyHeader;
+
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_decode_request);
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_encode_request);
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_encode_request_ended);
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_valid_request_options);
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_decode_reply);
+TELEGRAM_RUST_RAW_FILL(telegram_image_wire_encode_reply);
+
 #endif

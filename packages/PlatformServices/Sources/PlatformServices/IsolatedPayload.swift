@@ -28,7 +28,7 @@ public struct IsolatedWriter {
         append(value)
     }
 
-    mutating func append(_ value: Data) { data.append(value) }
+    public mutating func append(_ value: Data) { data.append(value) }
 
     public mutating func put(_ value: [UInt8]) {
         put(UInt32(value.count))

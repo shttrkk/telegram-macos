@@ -197,6 +197,11 @@ impl<'a> Request<'a> {
     }
 
     pub fn has_valid_options(&self) -> bool {
+        let slot_bytes: usize = self.svg_slots.iter().map(|slot| slot.pixels.len()).sum();
+        self.has_valid_options_with_slots(self.svg_slots.len(), slot_bytes)
+    }
+
+    pub fn has_valid_options_with_slots(&self, slot_count: usize, slot_bytes: usize) -> bool {
         let (maximum, format, scale) = (self.max_pixel_size, self.format, self.scale);
         if !(1..=MAXIMUM_SIDE).contains(&maximum) || !(0..MAXIMUM_FRAMES).contains(&self.frame_index) {
             return false;
@@ -219,15 +224,14 @@ impl<'a> Request<'a> {
         if !is_free && !is_valid_output((width * scale).ceil() as i64, (height * scale).ceil() as i64) {
             return false;
         }
-        let slot_bytes: usize = self.svg_slots.iter().map(|slot| slot.pixels.len()).sum();
-        if self.svg_slots.len() > MAXIMUM_SLOTS
+        if slot_count > MAXIMUM_SLOTS
             || slot_bytes > 16 * 1024 * 1024
             || !(1.0..=65536.0).contains(&self.sticker_side.unwrap_or(512.0))
             || (self.preserve_source_color_space && self.profile.is_some())
         {
             return false;
         }
-        if format.is_plugin_image() && !self.is_valid_plugin_image() {
+        if format.is_plugin_image() && !self.is_valid_plugin_image(slot_count) {
             return false;
         }
         if self.gif_session && (format != Format::Automatic || self.incremental) {
@@ -237,7 +241,7 @@ impl<'a> Request<'a> {
             || (matches!(format, Format::Automatic | Format::WebP) && !self.incremental && !self.gif_session)
     }
 
-    fn is_valid_plugin_image(&self) -> bool {
+    fn is_valid_plugin_image(&self, slot_count: usize) -> bool {
         self.max_pixel_size <= MAXIMUM_PLUGIN_IMAGE_SIDE
             && self.frame_index == 0
             && !self.incremental
@@ -246,6 +250,6 @@ impl<'a> Request<'a> {
             && !self.preserve_source_color_space
             && !self.preserve_source_bit_depth
             && self.profile.is_none()
-            && self.svg_slots.is_empty()
+            && slot_count == 0
     }
 }
