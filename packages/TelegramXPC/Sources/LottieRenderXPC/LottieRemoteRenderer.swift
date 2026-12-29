@@ -181,15 +181,10 @@ public final class LottieFrameSourceSession {
     }
 
     private let source: FrameSourceProviding
-    private let data: Data
-    private let path: String?
     private let cache: Bool
-    private let maximumOutputSize: Int
     private let allowMainThread: Bool
+    private let reg: FrameSourceRegistration
     private let lock = NSLock()
-    private var descriptor: FrameSourceDescriptor
-    private var descriptorVersion = 0
-    private var reg: FrameSourceRegistration?
     private var batch: Batch?
     private var lastFrame: Int32?
     private var strideStep: Int32 = 0
@@ -223,67 +218,31 @@ public final class LottieFrameSourceSession {
         )
         guard case let .success((reg, info)) = opened else { return nil }
         self.source = source
-        self.data = payload
-        self.path = path
         self.cache = cache
-        self.maximumOutputSize = maximumOutputSize
         self.allowMainThread = allowMainThread
-        self.descriptor = scoped
         self.reg = reg
         self.info = info
         self.discoveredFrames = info.frames
     }
 
-    deinit {
-        if let key = reg?.key { source.close(key) }
-    }
+    deinit { source.close(reg.key) }
 
     public var hasTerminalFailure: Bool {
-        let (isFailed, key) = lock.withLock { (failed, reg?.key) }
-        if isFailed { return true }
-        guard let key, let direct = source as? LottieFrameSource else { return false }
-        return direct.hasTerminalFailure(key: key)
+        if lock.withLock({ failed }) { return true }
+        return (source as? LottieFrameSource)?.hasTerminalFailure(key: reg.key) == true
     }
 
     private var isPoisoned: Bool {
-        let (isFailed, key) = lock.withLock { (failed, reg?.key) }
-        if isFailed { return true }
-        guard let key, let direct = source as? LottieFrameSource else { return false }
-        return direct.isPoisoned(key: key)
+        if lock.withLock({ failed }) { return true }
+        return (source as? LottieFrameSource)?.isPoisoned(key: reg.key) == true
     }
 
     public func startFrame() -> Int32 { 0 }
     public func endFrame() -> Int32 { Int32(lock.withLock { discoveredFrames } ?? info.frames ?? 0) }
     public func fps() -> Int32 { info.rate }
     public func park() {
-        let key = lock.withLock { () -> String? in
-            batch = nil
-            return reg?.key
-        }
-        if let key { source.park(key) }
-    }
-
-    public func setColor(keyPath: String, red: Double, green: Double, blue: Double) {
-        guard !keyPath.isEmpty else { return }
-        let old = lock.withLock { () -> String? in
-            let color = FrameSourceColor(red: red, green: green, blue: blue)
-            let updated = FrameSourceKeyPathColor(keyPath: keyPath, color: color)
-            let list = descriptor.keyPathColors.filter { $0.keyPath != keyPath } + [updated]
-            descriptor = FrameSourceDescriptor(
-                kind: descriptor.kind,
-                contentId: descriptor.contentId,
-                tintable: descriptor.tintable,
-                fitzModifier: descriptor.fitzModifier,
-                baseColor: descriptor.baseColor,
-                keyPathColors: list,
-                mirror: descriptor.mirror
-            )
-            descriptorVersion += 1
-            batch = nil
-            defer { reg = nil }
-            return reg?.key
-        }
-        if let old { source.close(old) }
+        lock.withLock { batch = nil }
+        source.park(reg.key)
     }
 
     public func renderWaiting(frame index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval) -> Bool {
@@ -307,53 +266,23 @@ public final class LottieFrameSourceSession {
 
     public func render(frame index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval = 5) -> Bool {
         guard isValid(frame: index, pixels: pixels, width: width, height: height, bytesPerRow: bytesPerRow) else { return false }
-        let (cached, offset, step, currentKey, desc, version) = lock.withLock { () -> (FrameSourcePixels?, Int, Int32, String?, FrameSourceDescriptor, Int) in
+        let (cached, offset, step) = lock.withLock { () -> (FrameSourcePixels?, Int, Int32) in
             if let last = lastFrame, index > last, index - last <= 2 { strideStep = index - last }
             lastFrame = index
             if let b = batch, b.width == width, b.height == height, index >= b.first, (index - b.first) % b.step == 0 {
                 let slot = Int((index - b.first) / b.step)
                 if slot < Int(b.count) {
                     if slot == Int(b.count) - 1 { batch = nil }
-                    return (b.pixels, slot, strideStep, reg?.key, descriptor, descriptorVersion)
+                    return (b.pixels, slot, strideStep)
                 }
             }
-            return (nil, 0, strideStep, reg?.key, descriptor, descriptorVersion)
+            return (nil, 0, strideStep)
         }
         if let cached {
             return Self.copy(from: cached, offset: offset, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow))
         }
         let effectiveTimeout = (!allowMainThread && Thread.isMainThread) ? 0 : timeout
-        let key: String
-        if let currentKey {
-            key = currentKey
-        } else {
-            guard effectiveTimeout > 0 else { return false }
-            let opened = SyncHub.shared.open(
-                source,
-                descriptor: desc,
-                data: data,
-                path: path,
-                maximumOutputSize: maximumOutputSize,
-                timeout: effectiveTimeout
-            )
-            switch opened {
-            case let .success((opened, _)):
-                let (accepted, displaced) = lock.withLock { () -> (Bool, String?) in
-                    guard descriptorVersion == version else { return (false, opened.key) }
-                    let prev = reg?.key
-                    reg = opened
-                    return (true, prev)
-                }
-                if let displaced { source.close(displaced) }
-                guard accepted else { return false }
-                key = opened.key
-            case let .failure(reason):
-                if Self.isPermanent(reason, on: source, key: nil, open: true) {
-                    lock.withLock { failed = true }
-                }
-                return false
-            }
-        }
+        let key = reg.key
         let direct = source as? LottieFrameSource
         if readCached(key: key, frame: index, width: width, height: height, bytesPerRow: bytesPerRow, into: &pixels) { return true }
         guard effectiveTimeout > 0 else { return false }
@@ -392,9 +321,7 @@ public final class LottieFrameSourceSession {
             }
             if count > 1 {
                 lock.withLock {
-                    if descriptorVersion == version {
-                        batch = Batch(first: index, count: Int32(count), step: effStep, width: width, height: height, pixels: fetched)
-                    }
+                    batch = Batch(first: index, count: Int32(count), step: effStep, width: width, height: height, pixels: fetched)
                 }
             }
             return Self.copy(from: fetched, offset: 0, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow))
@@ -408,8 +335,8 @@ public final class LottieFrameSourceSession {
 
     public func renderWebm(frame index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval = 5) -> FrameSourceWebmOutcome {
         let effectiveTimeout = (!allowMainThread && Thread.isMainThread) ? 0 : timeout
-        guard index >= 0, width > 0, height > 0, bytesPerRow >= width * 4, pixels.count >= Int(height) * Int(bytesPerRow),
-              let key = lock.withLock({ reg?.key }) else { return .failed }
+        guard index >= 0, width > 0, height > 0, bytesPerRow >= width * 4, pixels.count >= Int(height) * Int(bytesPerRow) else { return .failed }
+        let key = reg.key
         if readCached(key: key, frame: index, width: width, height: height, bytesPerRow: bytesPerRow, into: &pixels) {
             let total = lock.withLock { discoveredFrames }
             return .frame(isLast: total.map { Int(index) + 1 >= $0 } ?? false, total: total)

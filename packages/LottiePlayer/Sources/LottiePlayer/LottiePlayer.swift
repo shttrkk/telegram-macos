@@ -21,6 +21,10 @@ public protocol LottieRendererBridge: AnyObject {
     func setColor(_ color: PlatformColor, forKeyPath keyPath: String)
 }
 
+public extension LottieRendererBridge {
+    func setColor(_ color: PlatformColor, forKeyPath keyPath: String) {}
+}
+
 private let lottieRendererHookLock = NSLock()
 private var defaultLottieRenderer: ((Data, PlatformColor?, Int32?) -> LottieRendererBridge?)?
 private var customLottieRenderer: ((Data, PlatformColor?, Int32?) -> LottieRendererBridge?)?
@@ -59,8 +63,6 @@ public enum LottiePlayerState : Equatable {
 
 public protocol RenderedFrame {
     var duration: TimeInterval { get }
-    var pixels: [UInt8]? { get }
-    func releaseData()
     var image: LoomPixelImage? { get }
     var frame: Int32 { get }
 }
@@ -192,12 +194,6 @@ func makeFrameImage(_ pixels: [UInt8], size: NSSize, backingScale: Int, width: I
     return makeContextFrameImage(pixels, size: size, backingScale: backingScale, bufferSize: height * bytesPerRow)
 }
 
-private func returnFramePixels(_ pixels: [UInt8]?, bufferSize: Int) {
-    if let pixels {
-        LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
-    }
-}
-
 private final class RenderFpsLoops {
     private let loops:Atomic<[RenderFpsToken.LoopToken: RenderFpsLoop]> = Atomic(value: [:])
     private let suspended = Atomic<Bool>(value: false)
@@ -322,9 +318,8 @@ private final class RenderFpsLoop {
 }
 
 
-class RenderedPixelFrame: RenderedFrame {
+final class RenderedPixelFrame: RenderedFrame, ValueEquatable {
     let frame: Int32
-    private(set) final var pixels: [UInt8]?
     let size: NSSize
     let backingScale: Int
     let key: LottieAnimationEntryKey
@@ -332,19 +327,17 @@ class RenderedPixelFrame: RenderedFrame {
     let fromCache: Bool
     let _image: LoomPixelImage?
 
-    fileprivate init(key: LottieAnimationEntryKey, frame: Int32, fps: Int, size: NSSize, pixels: [UInt8], backingScale: Int, fromCache: Bool) {
+    init(key: LottieAnimationEntryKey, frame: Int32, fps: Int, size: NSSize, pixels: [UInt8], backingScale: Int, fromCache: Bool = false) {
         self.key = key
         self.frame = frame
         self.size = size
         self.backingScale = backingScale
         self.fps = fps
         self.fromCache = fromCache
-
-        let s:(w: Int, h: Int) = (w: Int(size.width) * backingScale, h: Int(size.height) * backingScale)
+        let s: (w: Int, h: Int) = (w: Int(size.width) * backingScale, h: Int(size.height) * backingScale)
         let bytesPerRow = LoomBitmap.rowBytes(s.w)
         let bufferSize = s.h * bytesPerRow
         guard s.w > 0, s.h > 0, bufferSize > 0, pixels.count >= bufferSize else {
-            self.pixels = pixels
             _image = nil
             return
         }
@@ -352,64 +345,22 @@ class RenderedPixelFrame: RenderedFrame {
         if key.mirror && !fromCache {
             mirrorFrameRows(&framePixels, width: s.w, height: s.h, bytesPerRow: bytesPerRow)
         }
-        self.pixels = framePixels
         _image = makeFrameImage(framePixels, size: size, backingScale: backingScale, width: s.w, height: s.h, bytesPerRow: bytesPerRow)
     }
 
-    fileprivate init(reusingPixelsOf previous: RenderedPixelFrame, frame: Int32) {
+    init(reusing previous: RenderedPixelFrame, frame: Int32) {
         self.key = previous.key
         self.frame = frame
         self.size = previous.size
-        self.pixels = nil
         self.backingScale = previous.backingScale
         self.fps = previous.fps
         self.fromCache = true
         self._image = previous._image
     }
 
-    final func releaseData() {
-        returnFramePixels(pixels, bufferSize: bufferSize)
-        pixels = nil
-    }
-    final var bufferSize: Int {
-        let s:(w: Int, h: Int) = (w: Int(size.width) * backingScale, h: Int(size.height) * backingScale)
-        return s.h * bytesPerRow
-    }
-    final var bytesPerRow: Int {
-        let s:(w: Int, h: Int) = (w: Int(size.width) * backingScale, h: Int(size.height) * backingScale)
-        return LoomBitmap.rowBytes(s.w)
-    }
-    final var duration: TimeInterval {
-        return 1.0 / Double(self.fps)
-    }
-    final var image: LoomPixelImage? {
-        return _image
-    }
-
-    deinit {
-        returnFramePixels(pixels, bufferSize: bufferSize)
-    }
-}
-
-final class RenderedWebmFrame: RenderedPixelFrame, ValueEquatable {
-    override init(key: LottieAnimationEntryKey, frame: Int32, fps: Int, size: NSSize, pixels: [UInt8], backingScale: Int, fromCache: Bool = false) {
-        super.init(key: key, frame: frame, fps: fps, size: size, pixels: pixels, backingScale: backingScale, fromCache: fromCache)
-    }
-    func isValueEqual(to rhs: RenderedWebmFrame) -> Bool {
-        return key == rhs.key
-    }
-}
-
-final class RenderedLottieFrame: RenderedPixelFrame, ValueEquatable {
-    init(key: LottieAnimationEntryKey, fps: Int, frame: Int32, size: NSSize, pixels: [UInt8], backingScale: Int, fromCache: Bool = false) {
-        super.init(key: key, frame: frame, fps: fps, size: size, pixels: pixels, backingScale: backingScale, fromCache: fromCache)
-    }
-    init(reusing previous: RenderedLottieFrame, frame: Int32) {
-        super.init(reusingPixelsOf: previous, frame: frame)
-    }
-    func isValueEqual(to rhs: RenderedLottieFrame) -> Bool {
-        return frame == rhs.frame
-    }
+    var duration: TimeInterval { 1.0 / Double(fps) }
+    var image: LoomPixelImage? { _image }
+    func isValueEqual(to rhs: RenderedPixelFrame) -> Bool { frame == rhs.frame }
 }
 
 private final class RendererState  {
@@ -438,7 +389,6 @@ private final class RendererState  {
         self.frames = frames
     }
     func addFrame(_ frame: RenderedFrame) {
-        frame.releaseData()
         self.frames = self.frames + [frame]
         self.drewFrameThisLoop = true
     }
@@ -516,7 +466,6 @@ private final class PlayerRenderer {
     private var onDispose: (()->Void)?
     private var isInitializing: Bool = false
     private var initializationAttempts: Int = 0
-    private var pendingColors: [LottieColor] = []
     deinit {
         self.renderToken?.deinstall()
         self.onDispose?()
@@ -585,14 +534,8 @@ private final class PlayerRenderer {
             return
         }
         if let container = container {
-            let pendingColors = self.pendingColors
-            self.pendingColors = []
-            for color in pendingColors {
-                container.setColor(color.color, keyPath: color.keyPath)
-            }
-            self.play(self.layer.modify({_ in container })!)
+            self.play(self.layer.modify({ _ in container })!)
         } else {
-            self.pendingColors = []
             self.updateState(.failed)
         }
     }
@@ -605,17 +548,6 @@ private final class PlayerRenderer {
         }
     }
     
-    func setColors(_ colors: [LottieColor]) {
-        if self.isInitializing {
-            self.pendingColors.append(contentsOf: colors)
-            return
-        }
-        self.layer.with { container -> Void in
-            for color in colors {
-                container?.setColor(color.color, keyPath: color.keyPath)
-            }
-        }
-    }
     
     private var getCurrentFrame:()->Int32? = { return nil }
     var currentFrame: Int32? {
@@ -846,8 +778,6 @@ private final class PlayerRenderer {
             }
             _ = isRendering.swap(true)
             var starved = false
-            var waitingForFrame = false
-            var waitingContainer: RenderContainer?
             var producedFrame = false
             var wrappedWithoutFrame = false
             var terminalFailure = false
@@ -881,15 +811,8 @@ private final class PlayerRenderer {
                     if case .failed = frame {
                         failedContainer = input.container
                         value.fail()
-                        waitingForFrame = false
-                        waitingContainer = nil
                         starved = false
                         producedFrame = false
-                        return false
-                    }
-                    if case .waiting = frame {
-                        waitingForFrame = true
-                        waitingContainer = input.container
                         return false
                     }
                     if case let .value(frame) = frame {
@@ -916,22 +839,7 @@ private final class PlayerRenderer {
             framesLock.unlock()
             _ = isRendering.swap(false)
             var retryDelay: Double?
-            var armedAvailabilityCallback = false
-            if waitingForFrame {
-                _ = starvation.swap((0, 0))
-                if let waitingContainer {
-                    armedAvailabilityCallback = waitingContainer.setOnFrameAvailable {
-                        runOnQueue.async {
-                            guard !askedRender, !isRendering.with({ $0 }), let state = currentState(stateValue), !state.cancelled else {
-                                return
-                            }
-                            askedRender = true
-                            add_frames_impl?()
-                        }
-                    }
-                }
-                retryDelay = armedAvailabilityCallback ? 0.025 : 0.001
-            } else if starved {
+            if starved {
                 let attempts = starvation.with { $0.attempts } + 1
                 let delay = lottieRetryDelay(attempts: attempts)
                 _ = starvation.swap((attempts, CFAbsoluteTimeGetCurrent() + delay))
@@ -957,17 +865,7 @@ private final class PlayerRenderer {
                     render()
                 }
                 if let retryDelay = retryDelay {
-                    runOnQueue.after(retryDelay, {
-                        if waitingForFrame {
-                            guard !askedRender, !isRendering.with({ $0 }), let state = currentState(stateValue), !state.cancelled else {
-                                return
-                            }
-                            askedRender = true
-                            add_frames_impl?()
-                        } else {
-                            renderNext?()
-                        }
-                    })
+                    runOnQueue.after(retryDelay, { renderNext?() })
                 }
             }
         }
@@ -1011,11 +909,6 @@ public final class AnimationPlayerContext {
         }
     }
     
-    public func setColors(_ colors: [LottieColor]) {
-        self.rendererRef.with { renderer in
-            renderer.setColors(colors)
-        }
-    }
     
     public var currentFrame:Int32? {
         var currentFrame:Int32? = nil
@@ -1158,10 +1051,7 @@ func lottieShouldFireTrigger(_ trigger: LottiePlayerTriggerFrame, frame: Int32, 
     }
 }
 
-func lottieShouldMarkCacheFinished(playPolicy: LottiePlayPolicy, loopHadFallback: Bool) -> Bool {
-    guard !loopHadFallback else {
-        return false
-    }
+func lottieShouldMarkCacheFinished(playPolicy: LottiePlayPolicy) -> Bool {
     switch playPolicy {
     case .loop, .once, .onceEnd, .playCount:
         return true
@@ -1178,7 +1068,6 @@ public enum LottiePlayerTriggerFrame : Equatable {
 
 public enum RenderFrameResult {
     case value(RenderedFrame)
-    case waiting
     case end
     case failed
 }
@@ -1188,10 +1077,7 @@ public protocol RenderContainer : AnyObject {
     func renderResult(at frame: Int32, frames: [RenderedFrame], previousFrame: RenderedFrame?) -> RenderFrameResult
     func render(at frame: Int32, frames: [RenderedFrame], previousFrame: RenderedFrame?) -> RenderedFrame?
     func renderWaiting(at frame: Int32, timeout: TimeInterval) -> RenderedFrame?
-    func cacheFrame(_ current: RenderedFrame)
     func markFinished()
-    func setColor(_ color: PlatformColor, keyPath: String)
-    func setOnFrameAvailable(_ callback: (() -> Void)?) -> Bool
     
     var endFrame: Int32 { get }
     var startFrame: Int32 { get }
@@ -1203,10 +1089,7 @@ public protocol RenderContainer : AnyObject {
 
 public extension RenderContainer {
     var hasTerminalFailure: Bool { return false }
-    func cacheFrame(_ current: RenderedFrame) {}
     func markFinished() {}
-    func setColor(_ color: PlatformColor, keyPath: String) {}
-    func setOnFrameAvailable(_ callback: (() -> Void)?) -> Bool { return false }
     func renderResult(at frame: Int32, frames: [RenderedFrame], previousFrame: RenderedFrame?) -> RenderFrameResult {
         if let frame = render(at: frame, frames: frames, previousFrame: previousFrame) { return .value(frame) }
         return .end
@@ -1246,13 +1129,10 @@ private final class LottieRenderer: RenderContainer {
         bridge.startFrame()
     }
 
-    func setColor(_ color: PlatformColor, keyPath: String) {
-        bridge.setColor(color, forKeyPath: keyPath)
-    }
 
     func markFinished() {
         guard animation.liveTime > 0,
-              lottieShouldMarkCacheFinished(playPolicy: animation.playPolicy, loopHadFallback: false) else {
+              lottieShouldMarkCacheFinished(playPolicy: animation.playPolicy) else {
             return
         }
         (bridge as? LottieFrameSourceSession)?.park()
@@ -1277,6 +1157,7 @@ private final class LottieRenderer: RenderContainer {
               pixels.count >= bufferSize else {
             return nil
         }
+        defer { LottieFrameBufferPool.shared.give(pixels, size: bufferSize) }
         if !mirroredInSource {
             for index in pixels.indices { pixels[index] = 0 }
         }
@@ -1300,16 +1181,15 @@ private final class LottieRenderer: RenderContainer {
             )
         }
         guard ok else {
-            LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
-            if let held = (frames.last ?? previousFrame) as? RenderedLottieFrame, held._image != nil {
-                return RenderedLottieFrame(reusing: held, frame: frame)
+            if let held = (frames.last ?? previousFrame) as? RenderedPixelFrame, held._image != nil {
+                return RenderedPixelFrame(reusing: held, frame: frame)
             }
             return nil
         }
-        return RenderedLottieFrame(
+        return RenderedPixelFrame(
             key: animation.key,
-            fps: fps,
             frame: frame,
+            fps: fps,
             size: animation.size,
             pixels: pixels,
             backingScale: animation.backingScale,
@@ -1405,32 +1285,7 @@ public final class LottieAnimation : ValueEquatable {
         return animation
     }
     
-    var cacheKey: String {
-        let fpsSuffix = self.maximumFps == 60 ? "" : "-fps\(self.maximumFps)"
-        switch key.key {
-        case let .media(id):
-            if let id = id {
-                if let fitzModifier = key.fitzModifier {
-                    return "animation-\(id.namespace)-\(id.id)-\(key.mirror)-fitz\(fitzModifier)\(fpsSuffix)" + self.colors.map { $0.keyPath + $0.color.hexString }.joined(separator: " ")
-                } else {
-                    return "animation-\(id.namespace)-\(id.id)-\(key.mirror)\(fpsSuffix)" + self.colors.map { $0.keyPath + $0.color.hexString }.joined(separator: " ")
-                }
-            } else {
-                return "\(UInt32.random(in: .min ... .max))"
-            }
-        case let .bundle(string):
-            return "\(string)-\(key.mirror)\(fpsSuffix)" + self.colors.map { $0.keyPath + $0.color.hexString }.joined(separator: " ")
-        }
-    }
-    
-    var bufferSize: Int {
-        let s:(w: Int, h: Int) = (w: Int(size.width) * backingScale, h: Int(size.height) * backingScale)
-        let bytesPerRow = LoomBitmap.rowBytes(s.w)
 
-        return s.h * bytesPerRow
-    }
-    
-    
     fileprivate func frameSourceDescriptor(kind: FrameSourceKind = .lottie, colors: [LottieColor]) -> FrameSourceDescriptor {
         let contentId: String
         switch key.key {

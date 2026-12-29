@@ -39,16 +39,15 @@ final class WebmFrameSourceRenderer: RenderContainer {
         let bytesPerRow = LoomBitmap.rowBytes(width), bufferSize = height * bytesPerRow
         guard width > 0, height > 0, bufferSize > 0,
               var pixels = LottieFrameBufferPool.shared.take(bufferSize), pixels.count >= bufferSize else { return .failed }
+        defer { LottieFrameBufferPool.shared.give(pixels, size: bufferSize) }
         switch session.renderWebm(frame: frameIndex, pixels: &pixels, width: Int32(width), height: Int32(height), bytesPerRow: Int32(bytesPerRow), timeout: 5) {
         case let .frame(isLast, total):
             if let found = total.flatMap({ $0 > 0 ? Int32($0) : nil }) ?? (isLast ? frameIndex + 1 : nil) { _ = detectedEnd.modify { $0 ?? found } }
-            return .value(RenderedWebmFrame(key: animation.key, frame: frameIndex, fps: fps, size: animation.size, pixels: pixels, backingScale: animation.backingScale))
+            return .value(RenderedPixelFrame(key: animation.key, frame: frameIndex, fps: fps, size: animation.size, pixels: pixels, backingScale: animation.backingScale))
         case let .end(total):
-            LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
             if let found = total.flatMap({ $0 > 0 ? Int32($0) : nil }) ?? (frameIndex > 0 ? frameIndex : nil) { _ = detectedEnd.modify { $0 ?? found } }
             return .end
         case .failed:
-            LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
             _ = terminalFailure.swap(true)
             return .failed
         }

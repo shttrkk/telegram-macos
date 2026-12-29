@@ -56,9 +56,9 @@ final class LottieRenderProcessTests: XCTestCase {
         LottieRenderPool(client: LottieIsolatedClient { service })
     }
 
-    private func make(_ pool: LottieRenderPool, data: Data, options: LottieRenderOptions = LottieRenderOptions()) -> LottieFrameSourceSession? {
+    private func make(_ pool: LottieRenderPool, data: Data, options: LottieRenderOptions = LottieRenderOptions(), colors: [FrameSourceKeyPathColor] = []) -> LottieFrameSourceSession? {
         let base = options.color.flatMap { $0.count == 3 ? FrameSourceColor(red: $0[0], green: $0[1], blue: $0[2]) : nil }
-        let desc = FrameSourceDescriptor(contentId: "proc/" + UUID().uuidString, fitzModifier: options.fitzModifier, baseColor: base)
+        let desc = FrameSourceDescriptor(contentId: "proc/" + UUID().uuidString, fitzModifier: options.fitzModifier, baseColor: base, keyPathColors: colors)
         return LottieFrameSourceSession(source: pool.frameSource, descriptor: desc, data: data, timeout: 30, allowMainThread: true)
     }
 
@@ -142,13 +142,15 @@ final class LottieRenderProcessTests: XCTestCase {
         XCTAssertTrue((32 ..< 200).contains(others.count))
         XCTAssertNil(make(pool, data: large))
         let red = try XCTUnwrap(LottieColorValue(keyPath: "**", red: 1, green: 0, blue: 0))
+        let redColor = [FrameSourceKeyPathColor(keyPath: red.keyPath, color: FrameSourceColor(red: red.red, green: red.green, blue: red.blue))]
+        var current = playing
         for index: Int32 in 0 ... 6 {
             if index == 4 {
                 local.setColor(red)
-                playing.forEach { $0.setColor(keyPath: red.keyPath, red: red.red, green: red.green, blue: red.blue) }
+                current = try (0 ..< 4).map { _ in try XCTUnwrap(make(pool, data: data, colors: redColor)) }
             }
             let expected = try frame(local, index, size)
-            for renderer in playing { XCTAssertEqual(frame(renderer, index, size), expected) }
+            for renderer in current { XCTAssertEqual(frame(renderer, index, size), expected) }
         }
         XCTAssertEqual(pool.client.failureCount(key), 0)
         XCTAssertFalse(pool.client.isPoisoned(key))
@@ -185,10 +187,13 @@ final class LottieRenderProcessTests: XCTestCase {
 
     func testColorsAndSkinToneReachThePixelsAndSurviveARestart() throws {
         let pool = pool(service()), data = try file("menu_apps"), size = Size(64, 64)
-        let renderer = try XCTUnwrap(make(pool, data: data)), local = try local(data)
+        var renderer = try XCTUnwrap(make(pool, data: data))
+        let local = try local(data)
         let plain = try XCTUnwrap(frame(renderer, 5, size))
+        var applied: [FrameSourceKeyPathColor] = []
         for path in ["missing.layer", "**"] {
-            renderer.setColor(keyPath: path, red: 1, green: 0, blue: 0)
+            applied.append(FrameSourceKeyPathColor(keyPath: path, color: FrameSourceColor(red: 1, green: 0, blue: 0)))
+            renderer = try XCTUnwrap(make(pool, data: data, colors: applied))
             local.setColor(try XCTUnwrap(LottieColorValue(keyPath: path, red: 1, green: 0, blue: 0)))
             XCTAssertEqual(frame(renderer, 5, size), try frame(local, 5, size), path)
         }
@@ -220,8 +225,7 @@ final class LottieRenderProcessTests: XCTestCase {
             guard case .failure(.rejected(.malformedInput)) = outcome({ pool.client.open(Data(input), completion: $0) }) else { return XCTFail("\(input.count) bytes") }
             XCTAssertNil(make(pool, data: Data(input)))
         }
-        if let renderer = make(pool, data: endless) {
-            renderer.setColor(keyPath: "**", red: 1, green: 0, blue: 0)
+        if let renderer = make(pool, data: endless, colors: [FrameSourceKeyPathColor(keyPath: "**", color: FrameSourceColor(red: 1, green: 0, blue: 0))]) {
             _ = frame(renderer, 0, Size(64, 64))
         }
         let oversizedOpen = outcome {

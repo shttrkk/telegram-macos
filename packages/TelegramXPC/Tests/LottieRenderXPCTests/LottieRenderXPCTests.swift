@@ -14,11 +14,9 @@ private extension TLottieBridge {
     }
 }
 
-private extension LottieFrameSourceSession {
-    func setColor(_ color: NSColor, forKeyPath keyPath: String) {
-        guard let rgb = color.usingColorSpace(.deviceRGB) else { return XCTFail() }
-        setColor(keyPath: keyPath, red: Double(rgb.redComponent), green: Double(rgb.greenComponent), blue: Double(rgb.blueComponent))
-    }
+private func keyPathColor(_ color: NSColor, _ keyPath: String = "**") -> [FrameSourceKeyPathColor] {
+    guard let rgb = color.usingColorSpace(.deviceRGB) else { return [] }
+    return [FrameSourceKeyPathColor(keyPath: keyPath, color: FrameSourceColor(red: Double(rgb.redComponent), green: Double(rgb.greenComponent), blue: Double(rgb.blueComponent)))]
 }
 
 final class LottieRenderXPCTests: XCTestCase {
@@ -55,17 +53,17 @@ final class LottieRenderXPCTests: XCTestCase {
         return renderer.render(frame: frame, pixels: &pixels, width: w, height: h, bytesPerRow: bpr, timeout: 10) ? Data(pixels) : nil
     }
 
-    private func makeRenderer(_ data: Data, maximumOutputSize: Int = 8 * 1024 * 1024) -> LottieFrameSourceSession? {
+    private func makeRenderer(_ data: Data, maximumOutputSize: Int = 8 * 1024 * 1024, colors: [FrameSourceKeyPathColor] = []) -> LottieFrameSourceSession? {
         LottieFrameSourceSession(
             source: pool.frameSource,
-            descriptor: FrameSourceDescriptor(contentId: "xpc/" + UUID().uuidString),
+            descriptor: FrameSourceDescriptor(contentId: "xpc/" + UUID().uuidString, keyPathColors: colors),
             data: data,
             maximumOutputSize: maximumOutputSize,
             allowMainThread: true
         )
     }
 
-    private func makeRenderer(_ json: String) -> LottieFrameSourceSession? { makeRenderer(Data(json.utf8)) }
+    private func makeRenderer(_ json: String, colors: [FrameSourceKeyPathColor] = []) -> LottieFrameSourceSession? { makeRenderer(Data(json.utf8), colors: colors) }
 
     func testCompressedInputLimitsAndInvalidInputs() throws {
         let compressed = try Data(contentsOf: LottieTestAssets.root.appendingPathComponent("Resources/tgs/menu_bookmark.tgs"))
@@ -100,21 +98,21 @@ final class LottieRenderXPCTests: XCTestCase {
             XCTAssertTrue(isDrawn, name)
         }
         let json = try LottieTestAssets.animation("fragment_username")
-        let local = try XCTUnwrap(TLottieBridge(json: json)), remote = try XCTUnwrap(makeRenderer(json))
+        let local = try XCTUnwrap(TLottieBridge(json: json))
+        var remote = try XCTUnwrap(makeRenderer(json))
         let color = NSColor(srgbRed: 0.3, green: 0.8, blue: 0.4, alpha: 1)
         for loop in 0 ..< 2 {
             for f in stride(from: remote.startFrame(), through: remote.endFrame(), by: loop + 1) {
                 if loop == 1, f == (remote.startFrame() + remote.endFrame()) / 2 {
                     local.setColor(color, forKeyPath: "**")
-                    remote.setColor(color, forKeyPath: "**")
+                    remote = try XCTUnwrap(makeRenderer(json, colors: keyPathColor(color)))
                 }
                 XCTAssertEqual(try XCTUnwrap(remoteFrame(remote, frame: f, 72, 72, 320)), try localFrame(local, frame: f, 72, 72, 320))
             }
         }
         let bookmark = try LottieTestAssets.animation("menu_bookmark"), red = NSColor(srgbRed: 0.9, green: 0.2, blue: 0.1, alpha: 1)
-        let recoloredLocal = try XCTUnwrap(TLottieBridge(json: bookmark)), plain = try XCTUnwrap(makeRenderer(bookmark)), recolored = try XCTUnwrap(makeRenderer(bookmark))
+        let recoloredLocal = try XCTUnwrap(TLottieBridge(json: bookmark)), plain = try XCTUnwrap(makeRenderer(bookmark)), recolored = try XCTUnwrap(makeRenderer(bookmark, colors: keyPathColor(red)))
         recoloredLocal.setColor(red, forKeyPath: "**")
-        recolored.setColor(red, forKeyPath: "**")
         let actual = try XCTUnwrap(remoteFrame(recolored, frame: 10, 90, 90, 360))
         XCTAssertEqual(actual, try localFrame(recoloredLocal, frame: 10, 90, 90, 360))
         XCTAssertNotEqual(actual, try XCTUnwrap(remoteFrame(plain, frame: 10, 90, 90, 360)))
@@ -134,10 +132,9 @@ final class LottieRenderXPCTests: XCTestCase {
 
     func testALostHelperIsReplacedWithTheSameColorsAndPixels() throws {
         let json = try LottieTestAssets.animation("menu_apps")
-        let local = try XCTUnwrap(TLottieBridge(json: json)), remote = try XCTUnwrap(makeRenderer(json))
         let color = NSColor(srgbRed: 0.1, green: 0.5, blue: 0.9, alpha: 1)
+        let local = try XCTUnwrap(TLottieBridge(json: json)), remote = try XCTUnwrap(makeRenderer(json, colors: keyPathColor(color)))
         local.setColor(color, forKeyPath: "**")
-        remote.setColor(color, forKeyPath: "**")
         let expected = try localFrame(local, frame: 5, 64, 64, 256)
         XCTAssertEqual(remoteFrame(remote, frame: 5, 64, 64, 256), expected)
         lock.withLock { isCrashing = true }

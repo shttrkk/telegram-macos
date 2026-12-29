@@ -38,9 +38,4 @@ extension LottieFrameSourceSession: LottieRendererBridge {
     public func renderFrameWaiting(with index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval) -> Bool {
         renderWaiting(frame: index, pixels: &pixels, width: width, height: height, bytesPerRow: bytesPerRow, timeout: timeout)
     }
-
-    public func setColor(_ color: PlatformColor, forKeyPath keyPath: String) {
-        let rgb = color.sRGB
-        setColor(keyPath: keyPath, red: Double(rgb.redComponent), green: Double(rgb.greenComponent), blue: Double(rgb.blueComponent))
-    }
 }
