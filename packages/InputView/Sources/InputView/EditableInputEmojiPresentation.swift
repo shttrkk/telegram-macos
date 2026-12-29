@@ -38,15 +38,6 @@ final class EditableInputEmojiPresentation {
         return result
     }
 
-    func mediaFrame(in size: CGSize, for media: CGSize) -> CGRect {
-        view.dispatch("center", [Self.size(size), Self.size(media)])
-        return Self.rect(view.value(of: "mediaFrame")) ?? CGRect(origin: .zero, size: media)
-    }
-
-    private static func size(_ size: CGSize) -> Value {
-        .list([.double(Double(size.width)), .double(Double(size.height))])
-    }
-
     private static func rect(_ value: Value?) -> CGRect? {
         guard let fields = value?.asList, let x = fields.finiteDouble(at: 0), let y = fields.finiteDouble(at: 1),
               let w = fields.finiteDouble(at: 2), let h = fields.finiteDouble(at: 3) else { return nil }

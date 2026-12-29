@@ -228,6 +228,13 @@
       "events": {}, "ids": [], "roles": [], "sizes": {},
       "sample": "name: \"lottie:premium_unlock\", ink: \"grayIcon@0.8\""
     },
+    "FrameMedia": {
+      "family": "data", "version": 1, "protected": false,
+      "summary": "Frame-source media rendered from frames:KEY:MODE with an optional tint color. The caller sizes it.",
+      "parameters": ["source", "tint = nil"],
+      "events": {}, "ids": [], "roles": [], "sizes": {},
+      "sample": "source: \"frames:k1:loop\", tint: \"#000000ff\""
+    },
     "TintedIcon": {
       "family": "data", "version": 1, "protected": false,
       "summary": "A theme icon tinted with a host-provided ink (the picker's tab and category icons), fitted to size.",
