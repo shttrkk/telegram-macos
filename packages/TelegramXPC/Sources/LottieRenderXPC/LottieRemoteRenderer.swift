@@ -71,19 +71,21 @@ private final class SyncHub: FrameSourceSink {
         _ source: FrameSourceProviding,
         descriptor: FrameSourceDescriptor,
         data: Data,
+        path: String?,
         maximumOutputSize: Int,
         timeout: TimeInterval
     ) -> Result<(FrameSourceRegistration, FrameSourceInfo), FrameSourceFailure> {
         source.attach(self)
+        let loaded = FrameSourceLoaded(data: data, kind: descriptor.kind, path: path)
         let registration: FrameSourceRegistration?
         if let direct = source as? LottieFrameSource {
             registration = direct.register(descriptor, maximumOutputSize: maximumOutputSize) { done in
-                done(FrameSourceLoaded(data: data))
+                done(loaded)
                 return nil
             }
         } else {
             registration = source.register(descriptor) { done in
-                done(FrameSourceLoaded(data: data))
+                done(loaded)
                 return nil
             }
         }
@@ -162,6 +164,12 @@ private final class SyncHub: FrameSourceSink {
     }
 }
 
+public enum FrameSourceWebmOutcome {
+    case frame(isLast: Bool, total: Int?)
+    case end(total: Int?)
+    case failed
+}
+
 public final class LottieFrameSourceSession {
     private struct Batch {
         let first: Int32
@@ -174,6 +182,7 @@ public final class LottieFrameSourceSession {
 
     private let source: FrameSourceProviding
     private let data: Data
+    private let path: String?
     private let cache: Bool
     private let maximumOutputSize: Int
     private let allowMainThread: Bool
@@ -184,6 +193,7 @@ public final class LottieFrameSourceSession {
     private var batch: Batch?
     private var lastFrame: Int32?
     private var strideStep: Int32 = 0
+    private var discoveredFrames: Int?
     private var failed = false
     public let info: FrameSourceInfo
 
@@ -191,32 +201,37 @@ public final class LottieFrameSourceSession {
         source: FrameSourceProviding,
         descriptor: FrameSourceDescriptor,
         data: Data,
+        path: String? = nil,
         cache: Bool = false,
         maximumOutputSize: Int = 8 * 1024 * 1024,
         timeout: TimeInterval = 5,
         allowMainThread: Bool = false
     ) {
         guard allowMainThread || !Thread.isMainThread,
-              !data.isEmpty,
               maximumOutputSize > 0,
               maximumOutputSize <= LottieRenderLimits.maximumJSONSize else { return nil }
+        let payload = !data.isEmpty ? data : (path.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) } ?? Data())
+        guard !payload.isEmpty else { return nil }
         let scoped = Self.scopedDescriptor(descriptor, maximumOutputSize: maximumOutputSize)
         let opened = SyncHub.shared.open(
             source,
             descriptor: scoped,
-            data: data,
+            data: payload,
+            path: path,
             maximumOutputSize: maximumOutputSize,
             timeout: timeout
         )
         guard case let .success((reg, info)) = opened else { return nil }
         self.source = source
-        self.data = data
+        self.data = payload
+        self.path = path
         self.cache = cache
         self.maximumOutputSize = maximumOutputSize
         self.allowMainThread = allowMainThread
         self.descriptor = scoped
         self.reg = reg
         self.info = info
+        self.discoveredFrames = info.frames
     }
 
     deinit {
@@ -238,7 +253,7 @@ public final class LottieFrameSourceSession {
     }
 
     public func startFrame() -> Int32 { 0 }
-    public func endFrame() -> Int32 { Int32(info.frames ?? 0) }
+    public func endFrame() -> Int32 { Int32(lock.withLock { discoveredFrames } ?? info.frames ?? 0) }
     public func fps() -> Int32 { info.rate }
     public func park() {
         let key = lock.withLock { () -> String? in
@@ -317,6 +332,7 @@ public final class LottieFrameSourceSession {
                 source,
                 descriptor: desc,
                 data: data,
+                path: path,
                 maximumOutputSize: maximumOutputSize,
                 timeout: effectiveTimeout
             )
@@ -339,26 +355,7 @@ public final class LottieFrameSourceSession {
             }
         }
         let direct = source as? LottieFrameSource
-        if cache, let direct {
-            if bytesPerRow == width * 4,
-               direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &pixels) {
-                return true
-            }
-            if bytesPerRow > width * 4 {
-                var tight = [UInt8](repeating: 0, count: Int(width) * 4 * Int(height))
-                if direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &tight) {
-                    let tightPixels = FrameSourcePixels(rowBytes: Int(width) * 4, bytes: Data(tight), isLast: false)
-                    return Self.copy(
-                        from: tightPixels,
-                        offset: 0,
-                        width: Int(width),
-                        height: Int(height),
-                        into: &pixels,
-                        bytesPerRow: Int(bytesPerRow)
-                    )
-                }
-            }
-        }
+        if readCached(key: key, frame: index, width: width, height: height, bytesPerRow: bytesPerRow, into: &pixels) { return true }
         guard effectiveTimeout > 0 else { return false }
         let isSequential = step > 0
         let effStep = isSequential ? step : 1
@@ -407,6 +404,47 @@ public final class LottieFrameSourceSession {
             }
             return false
         }
+    }
+
+    public func renderWebm(frame index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval = 5) -> FrameSourceWebmOutcome {
+        let effectiveTimeout = (!allowMainThread && Thread.isMainThread) ? 0 : timeout
+        guard index >= 0, width > 0, height > 0, bytesPerRow >= width * 4, pixels.count >= Int(height) * Int(bytesPerRow),
+              let key = lock.withLock({ reg?.key }) else { return .failed }
+        if readCached(key: key, frame: index, width: width, height: height, bytesPerRow: bytesPerRow, into: &pixels) {
+            let total = lock.withLock { discoveredFrames }
+            return .frame(isLast: total.map { Int(index) + 1 >= $0 } ?? false, total: total)
+        }
+        let direct = source as? LottieFrameSource
+        switch SyncHub.shared.frames(source, key: key, first: Int(index), count: 1, step: 1, width: width, height: height, cache: cache, deferStore: cache && direct != nil, timeout: effectiveTimeout) {
+        case let .success(fetched):
+            if cache, let direct { direct.storeCachedBatch(key: key, first: Int(index), count: 1, step: 1, width: width, height: height, pixels: fetched.bytes) }
+            let total = lock.withLock { () -> Int? in
+                if fetched.isLast && discoveredFrames == nil { discoveredFrames = Int(index) + 1 }
+                return discoveredFrames
+            }
+            guard Self.copy(from: fetched, offset: 0, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow)) else { return .failed }
+            return .frame(isLast: fetched.isLast, total: total)
+        case let .failure(reason):
+            if reason == .invalidRequest, index > 0 {
+                let total = lock.withLock { () -> Int in
+                    if discoveredFrames == nil { discoveredFrames = Int(index) }
+                    return discoveredFrames ?? Int(index)
+                }
+                return .end(total: total)
+            }
+            if Self.isPermanent(reason, on: source, key: key, open: false) { lock.withLock { failed = true } }
+            return .failed
+        }
+    }
+
+    private func readCached(key: String, frame index: Int32, width: Int32, height: Int32, bytesPerRow: Int32, into pixels: inout [UInt8]) -> Bool {
+        guard cache, let direct = source as? LottieFrameSource else { return false }
+        if bytesPerRow == width * 4, direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &pixels) { return true }
+        guard bytesPerRow > width * 4 else { return false }
+        var tight = [UInt8](repeating: 0, count: Int(width) * 4 * Int(height))
+        guard direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &tight) else { return false }
+        let tightPixels = FrameSourcePixels(rowBytes: Int(width) * 4, bytes: Data(tight), isLast: false)
+        return Self.copy(from: tightPixels, offset: 0, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow))
     }
 
     private func isValid(frame index: Int32, pixels: [UInt8], width: Int32, height: Int32, bytesPerRow: Int32) -> Bool {

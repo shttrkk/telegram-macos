@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod key;
 pub mod limits;
+pub mod media;
 pub mod policy;
 pub mod source;
 
@@ -10,6 +11,10 @@ pub use cache::{DEFAULT_CACHE_BYTES, FrameCache};
 pub use key::{
     CanonicalDescriptor, ColorValue, Descriptor, NamedKeyError, ParsedNamedKey, SourceKind,
     derive_key, parse_named_key,
+};
+pub use media::{
+    DEFAULT_RETRY_ATTEMPTS, INITIAL_RETRY_MS, MAXIMUM_RETRY_MS, RetryPolicy, VideoTrack,
+    detect_media_kind, resolve_loaded_kind, rgba_to_bgra,
 };
 pub use limits::{
     BATCH_BYTE_BUDGET, DEFAULT_MAX_IN_FLIGHT, LONGEST_RENDER_SECONDS, MAX_FPS, MAXIMUM_BATCH_FRAMES,

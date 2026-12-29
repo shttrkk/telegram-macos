@@ -1,0 +1,56 @@
+import Foundation
+import LoomUI
+import LottieFrameStorage
+import LottieRenderXPC
+import PlatformServices
+import SwiftSignalKit
+
+final class WebmFrameSourceRenderer: RenderContainer {
+    private let animation: LottieAnimation
+    private let session: LottieFrameSourceSession
+    private let detectedEnd = Atomic<Int32?>(value: nil)
+    private let terminalFailure = Atomic<Bool>(value: false)
+
+    init(animation: LottieAnimation, session: LottieFrameSourceSession) {
+        (self.animation, self.session) = (animation, session)
+        let initial = session.endFrame()
+        if initial > 0 { _ = detectedEnd.swap(initial) }
+    }
+
+    var hasTerminalFailure: Bool { terminalFailure.with { $0 } || session.hasTerminalFailure }
+    var fps: Int { max(1, min(30, Int(session.fps()))) }
+    var mainFps: Int { 1 }
+    var startFrame: Int32 { 0 }
+    var endFrame: Int32 { detectedEnd.with { $0 } ?? (session.endFrame() > 0 ? session.endFrame() : 180) }
+
+    func markFinished() {
+        if animation.liveTime > 0 { session.park() }
+    }
+
+    func render(at frameIndex: Int32, frames: [RenderedFrame], previousFrame: RenderedFrame?) -> RenderedFrame? {
+        if case let .value(rendered) = renderResult(at: frameIndex, frames: frames, previousFrame: previousFrame) { return rendered }
+        return nil
+    }
+
+    func renderResult(at frameIndex: Int32, frames: [RenderedFrame], previousFrame: RenderedFrame?) -> RenderFrameResult {
+        guard !hasTerminalFailure else { return .failed }
+        if let end = detectedEnd.with({ $0 }), frameIndex >= end { return .end }
+        let width = Int(animation.size.width) * animation.backingScale, height = Int(animation.size.height) * animation.backingScale
+        let bytesPerRow = LoomBitmap.rowBytes(width), bufferSize = height * bytesPerRow
+        guard width > 0, height > 0, bufferSize > 0,
+              var pixels = LottieFrameBufferPool.shared.take(bufferSize), pixels.count >= bufferSize else { return .failed }
+        switch session.renderWebm(frame: frameIndex, pixels: &pixels, width: Int32(width), height: Int32(height), bytesPerRow: Int32(bytesPerRow), timeout: 5) {
+        case let .frame(isLast, total):
+            if let found = total.flatMap({ $0 > 0 ? Int32($0) : nil }) ?? (isLast ? frameIndex + 1 : nil) { _ = detectedEnd.modify { $0 ?? found } }
+            return .value(RenderedWebmFrame(key: animation.key, frame: frameIndex, fps: fps, size: animation.size, pixels: pixels, backingScale: animation.backingScale))
+        case let .end(total):
+            LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
+            if let found = total.flatMap({ $0 > 0 ? Int32($0) : nil }) ?? (frameIndex > 0 ? frameIndex : nil) { _ = detectedEnd.modify { $0 ?? found } }
+            return .end
+        case .failed:
+            LottieFrameBufferPool.shared.give(pixels, size: bufferSize)
+            _ = terminalFailure.swap(true)
+            return .failed
+        }
+    }
+}

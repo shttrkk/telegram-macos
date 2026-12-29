@@ -3,6 +3,8 @@ import Foundation
 public enum FrameSourceKind: UInt8, Hashable, Sendable {
     case lottie = 0
     case videoWebm = 1
+    case stillImage = 2
+    case auto = 3
 }
 
 public struct FrameSourceColor: Hashable, Sendable {
@@ -109,10 +111,14 @@ public final class FrameSourceRegistration {
 public struct FrameSourceLoaded: Equatable, Sendable {
     public let data: Data
     public let tintable: Bool?
+    public let kind: FrameSourceKind?
+    public let path: String?
 
-    public init(data: Data, tintable: Bool? = nil) {
+    public init(data: Data, tintable: Bool? = nil, kind: FrameSourceKind? = nil, path: String? = nil) {
         self.data = data
         self.tintable = tintable
+        self.kind = kind
+        self.path = path
     }
 }
 

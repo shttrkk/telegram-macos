@@ -7,6 +7,8 @@ use loom_wire_bytes::sha256::digest as sha256_digest;
 pub enum SourceKind {
     Lottie = 0,
     VideoWebm = 1,
+    StillImage = 2,
+    Auto = 3,
 }
 
 impl SourceKind {
@@ -14,6 +16,8 @@ impl SourceKind {
         match raw {
             0 => Some(Self::Lottie),
             1 => Some(Self::VideoWebm),
+            2 => Some(Self::StillImage),
+            3 => Some(Self::Auto),
             _ => None,
         }
     }

@@ -1,39 +1,9 @@
 import Foundation
-import LottieFrameStorage
 #if canImport(MacVideoPixels) && !LOOM_PORTABLE
 import MacVideoPixels
 #endif
 import MediaDecodeXPC
 import ColorPalette
-
-extension WebmExportReader {
-    init(path: String, layout: WebmFrameLayout, unpremultiply: Bool, cachedFps: Int, cacheFinished: Bool) {
-        let fallbackFps = cachedFps > 0 ? cachedFps : 30
-        guard !cacheFinished else {
-            self.init(fps: fallbackFps)
-            return
-        }
-        do { _ = try FileManager.default.attributesOfItem(atPath: path) } catch CocoaError.fileReadNoSuchFile {
-            self.init(fps: fallbackFps) { .end }
-            return
-        } catch {}
-        guard let source = IsolatedVideoSource.openAndWait(path: path) else {
-            self.init(fps: fallbackFps)
-            return
-        }
-        let fps = source.framerate > 0 ? source.framerate : fallbackFps
-        self.init(layout: layout, fps: fps, read: { () -> Read<MediaDecodeVideoFrame> in
-            switch source.takeFrame(loop: false) {
-            case let .value(frame): return .sample(frame)
-            case .waiting: return .waiting
-            case .end: return .end
-            case .failed: return .failed
-            }
-        }, onAvailable: { source.setOnAvailable($0) }) { frame, width, height, stride in
-            frame.pixels.bgra(width: width, height: height, bytesPerRow: stride, unpremultiply: unpremultiply)
-        }
-    }
-}
 
 private final class IsolatedVideoAvailability {
     private let lock = NSLock()
@@ -106,20 +76,44 @@ public final class IsolatedVideoSource {
 
     public static func openAndWait(path: String) -> IsolatedVideoSource? {
         let cancellation = MediaDecodeOpenCancellation()
-        let source: IsolatedVideoSource? = WebmExportReader.open { open(path: path, cancellation: cancellation, isCancelled: $0, completion: $1) }
+        let lock = NSLock()
+        let ready = DispatchSemaphore(value: 0)
+        var cancelled = false
+        var opened: IsolatedVideoSource?
+        open(path: path, cancellation: cancellation, isCancelled: { lock.withLock { cancelled } }) { source in
+            lock.withLock { if !cancelled { opened = source } }
+            ready.signal()
+        }
+        if ready.wait(timeout: .now() + .seconds(10)) == .timedOut {
+            lock.withLock { cancelled = true }
+            cancellation.cancel()
+            return nil
+        }
+        let source = lock.withLock { opened }
         if source == nil { cancellation.cancel() }
         return source
     }
 
     public static func open(path: String, hardware: Bool = false, capacity: Int = 1, patience: Double = 10, cancellation: MediaDecodeOpenCancellation? = nil, isCancelled: @escaping () -> Bool = { false }, completion: @escaping (IsolatedVideoSource?) -> Void) {
+        open(makeInput: { IsolatedMediaFileInput(path: path, cancellation: cancellation).map { ($0, $0.size, $0.identity) } }, hardware: hardware, capacity: capacity, patience: patience, cancellation: cancellation, isCancelled: isCancelled, completion: completion)
+    }
+
+    public static func open(data: Data, hardware: Bool = false, capacity: Int = 1, patience: Double = 10, cancellation: MediaDecodeOpenCancellation? = nil, isCancelled: @escaping () -> Bool = { false }, completion: @escaping (IsolatedVideoSource?) -> Void) {
+        open(makeInput: { IsolatedMediaDataInput(data: data).map { ($0, $0.size, $0.identity) } }, hardware: hardware, capacity: capacity, patience: patience, cancellation: cancellation, isCancelled: isCancelled, completion: completion)
+    }
+
+    private static func open(makeInput: @escaping () -> (any MediaDecodeInputSource, Int64, String)?, hardware: Bool, capacity: Int, patience: Double, cancellation: MediaDecodeOpenCancellation?, isCancelled: @escaping () -> Bool, completion: @escaping (IsolatedVideoSource?) -> Void) {
         let queue = DispatchQueue.global(qos: .userInitiated)
         queue.async {
-            guard !isCancelled(), let input = IsolatedMediaFileInput(path: path, cancellation: cancellation) else { completion(nil); return }
+            guard !isCancelled(), let (input, size, identity) = makeInput() else {
+                completion(nil)
+                return
+            }
             let deadline = DispatchTime.now() + patience
             var busy = MediaDecodeBackoff(initial: 0.01, maximum: 0.2)
             func attempt() {
                 guard !isCancelled() else { completion(nil); return }
-                openIsolatedMedia(input: input, audio: false, hardware: hardware, cancellation: cancellation) { result in
+                MediaDecodeClient.shared.open(input: input, size: size, identity: identity, audio: false, hardware: hardware, ignoreEditList: false, prefetchVideo: false, cancellation: cancellation) { result in
                     if case .failure(.busy) = result, !isCancelled(), DispatchTime.now() < deadline {
                         queue.asyncAfter(deadline: .now() + busy.next()) { attempt() }
                         return
