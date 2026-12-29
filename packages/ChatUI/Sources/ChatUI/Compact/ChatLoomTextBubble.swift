@@ -910,6 +910,7 @@ struct ChatLoomTextBubble {
         var textRuns: [ChatLoomDrawnTextRun] = []
         var texts: [ChatLoomDrawnText] = []
         var anchors: [(id: String, frame: CGRect)] = []
+        var frameRegistrations: [FrameSourceRegistration] = []
 
         func isValid(in registry: LoomHostText, palette: Int) -> Bool {
             registrations.allSatisfy { $0.isValid(in: registry, palette: palette) }
@@ -924,7 +925,17 @@ struct ChatLoomTextBubble {
         case registered(Registered)
     }
 
-    fileprivate func admit(key: Int, prefix: String, palette: Int, registry: LoomHostText, images: ChatLoomBubbleImages, shape: ChatLoomBubbleShape,
+    private static func withEmojis(_ flags: Value, _ emojis: [Value]) -> Value {
+        guard !emojis.isEmpty else { return flags }
+        guard case var .record(fields) = flags else {
+            return .record(["em": .list(emojis)])
+        }
+        fields["em"] = .list(emojis)
+        return .record(fields)
+    }
+
+    fileprivate func admit(key: Int, prefix: String, palette: Int, registry: LoomHostText, images: ChatLoomBubbleImages,
+                           inlineEmoji: ChatLoomDrawnInlineEmoji, shape: ChatLoomBubbleShape,
                            remainingEntries: Int, remainingCost: Int, previous: Value?,
                            observeAdmission: ((Int) -> Void)?) -> Admission {
         var parts = [("t", body)]
@@ -936,17 +947,26 @@ struct ChatLoomTextBubble {
         var links: [String: Link] = [:]
         guard parts.count <= remainingEntries else { return .textRejected }
         var batch: [(id: String, layout: LoomHostTextLayout)] = []
+        var partEmojis: [[Value]] = []
+        var frameRegistrations: [FrameSourceRegistration] = []
+        var seenFrames: [FrameSourceDescriptor: FrameSourceRegistration] = [:]
         batch.reserveCapacity(parts.count)
+        partEmojis.reserveCapacity(parts.count)
         for (part, text) in parts {
             let id = "\(prefix).\(part)"
+            let raw: LoomHostTextLayout
             if let prebuilt = ChatLoomDrawnRichTextHost.prebuilt(text.layout, id: id, palette: palette) {
                 links.merge(prebuilt.links) { current, _ in current }
-                batch.append((id, prebuilt.layout))
-                continue
+                raw = prebuilt.layout
+            } else if let layout = Self.hostLayout(for: text, id: id, palette: palette, families: families,
+                                                   fold: text.fold, links: &links) {
+                raw = layout
+            } else {
+                return .unsupported
             }
-            guard let layout = Self.hostLayout(for: text, id: id, palette: palette, families: families,
-                                                        fold: text.fold, links: &links) else { return .unsupported }
-            batch.append((id, layout))
+            let extracted = inlineEmoji.extractFrames(from: raw, registrations: &frameRegistrations, seen: &seenFrames)
+            batch.append((id, extracted.layout))
+            partEmojis.append(extracted.emojis)
         }
         return ChatLoomAdmittedTexts.withAdmission(batch, in: registry, remainingEntries: remainingEntries,
                                                     remainingCost: remainingCost, observeAdmission: observeAdmission) { admitted in
@@ -973,14 +993,16 @@ struct ChatLoomTextBubble {
             func partValue(_ text: Text, flags: Value, spans: Value) -> Value {
                 PartFacts(f: flags, s: spans, x: text.origin.x, y: text.origin.y).loomValue
             }
+            let bodyFlags = Self.withEmojis(body.flags, partEmojis[0])
             var blockValues: [Value] = []
             if !hidesBody, body.fold?.blockID != nil {
-                blockValues.append(partValue(body, flags: body.flags, spans: spans[0]))
+                blockValues.append(partValue(body, flags: bodyFlags, spans: spans[0]))
             }
             let partValues = extras.parts.enumerated().compactMap { index, part -> Value? in
                 guard !part.suffix.hasPrefix("~") else { return nil }
+                let emojis = partEmojis[partStart + index]
                 if part.text.fold?.blockID != nil {
-                    blockValues.append(partValue(part.text, flags: part.text.flags, spans: spans[partStart + index]))
+                    blockValues.append(partValue(part.text, flags: Self.withEmojis(part.text.flags, emojis), spans: spans[partStart + index]))
                     return nil
                 }
                 let morph = part.morph || part.suffix == "ptv" || part.suffix == "pa"
@@ -992,7 +1014,7 @@ struct ChatLoomTextBubble {
                 } else {
                     flags = part.text.flags
                 }
-                return partValue(part.text, flags: flags, spans: spans[partStart + index])
+                return partValue(part.text, flags: Self.withEmojis(flags, emojis), spans: spans[partStart + index])
             }
             let (markValues, boxValues) = extras.decorationValues(names: names, markStart: markStart)
             let placedValues: [Value] = extras.media.map { placed in
@@ -1004,7 +1026,7 @@ struct ChatLoomTextBubble {
                               state: stateIndex.map { names[$0] }, read: readIndex.map { names[$0] },
                               direct: shape == .direct, list: isList, out: backdrop.outgoing,
                               boxes: boxValues, marks: markValues, media: placedValues, parts: partValues,
-                              chrome: attachedChrome.value, text: spans[0], tf: body.flags, time: time == nil ? .list([]) : spans[1],
+                              chrome: attachedChrome.value, text: spans[0], tf: bodyFlags, time: time == nil ? .list([]) : spans[1],
                               lead: extras.lead?.values(spans: spans[leadIndex ..< partStart], names: names[leadStart ..< markStart]),
                               tx: body.origin.x, ty: body.origin.y, dx: timeOrigin.x, dy: timeOrigin.y, ex: leadOrigin.x, ey: leadOrigin.y,
                               rx: readFrame.minX, ry: readFrame.minY, rw: readFrame.width, rh: readFrame.height,
@@ -1030,6 +1052,7 @@ struct ChatLoomTextBubble {
             registered.textRuns = extras.textRuns
             registered.texts = extras.texts
             registered.anchors = extras.anchors
+            registered.frameRegistrations = frameRegistrations
             return .registered(registered)
         }
     }
@@ -1467,9 +1490,9 @@ final class ChatLoomDrawnRows: LoomRowDataSource {
         case let .bubble(bubble):
             guard let prefix = prefixForFamily(bubble.families) else { return .hosted }
             let admission = bubble.admit(key: key, prefix: prefix, palette: palette, registry: registry,
-                                              images: images, shape: shape, remainingEntries: remainingEntries,
-                                              remainingCost: remainingCost, previous: previous,
-                                              observeAdmission: measures ? recordPhysicalPeak : nil)
+                                              images: images, inlineEmoji: inlineEmoji, shape: shape,
+                                              remainingEntries: remainingEntries, remainingCost: remainingCost,
+                                              previous: previous, observeAdmission: measures ? recordPhysicalPeak : nil)
             return decision(for: admission, diagnostics: .all)
         case let .visual(bubble):
             guard let prefix = prefixForFamily(bubble.families) else { return .hosted }
@@ -1519,6 +1542,7 @@ final class ChatLoomDrawnRows: LoomRowDataSource {
 
     private func release(_ row: ChatLoomTextBubble.Registered) {
         for part in row.registrations { registry.unregister(part.id) }
+        for registration in row.frameRegistrations { registration.cancel() }
         if measures { retiredIDs += row.registrations.count }
     }
 

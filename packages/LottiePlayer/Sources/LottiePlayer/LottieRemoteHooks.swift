@@ -1,6 +1,7 @@
 import Colors
 import ContentDigest
 import Foundation
+import LottieRenderCore
 import LottieRenderXPC
 import PlatformServices
 
@@ -11,6 +12,7 @@ func frameSourceColor(_ color: PlatformColor) -> FrameSourceColor {
 
 public enum LottieRemoteHooks {
     public static func install(log: ((String) -> Void)? = nil) {
+        FrameSourceMediaHooks.install(video: IsolatedWebmFrameBackend(), still: RemoteStillFrameBackend())
         LottieRenderPool.install(log: log)
         installDefaultLottieRenderer { data, color, fitzModifier in
             makeRenderer(data, color: color, fitzModifier: fitzModifier)

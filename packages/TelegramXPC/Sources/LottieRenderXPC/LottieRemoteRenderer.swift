@@ -54,10 +54,19 @@ private final class SyncHub: FrameSourceSink {
     private let lock = NSLock()
     private var nextID: UInt64 = 0, opens: [String: [Box<Result<FrameSourceInfo, FrameSourceFailure>>]] = [:], framesMap: [UInt64: Box<Result<FrameSourcePixels, FrameSourceFailure>>] = [:]
 
-    func open(_ source: FrameSourceProviding, descriptor: FrameSourceDescriptor, data: Data, timeout: TimeInterval) -> Result<(FrameSourceRegistration, FrameSourceInfo), FrameSourceFailure> {
+    func open(_ source: FrameSourceProviding, descriptor: FrameSourceDescriptor, data: Data, path: String? = nil, timeout: TimeInterval) -> Result<(FrameSourceRegistration, FrameSourceInfo), FrameSourceFailure> {
         source.attach(self)
         guard let reg = source.register(descriptor, load: { done in
-            done(FrameSourceLoaded(data: data))
+            let payload: Data
+            if !data.isEmpty {
+                payload = data
+            } else if let path, !path.isEmpty, let loaded = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+                payload = loaded
+            } else {
+                done(nil)
+                return nil
+            }
+            done(FrameSourceLoaded(data: payload, tintable: descriptor.tintable, kind: descriptor.kind == .auto ? nil : descriptor.kind, path: path))
             return nil
         }) else { return .failure(.invalidRequest) }
         let box = Box<Result<FrameSourceInfo, FrameSourceFailure>>()
@@ -99,24 +108,30 @@ private final class SyncHub: FrameSourceSink {
     func framesFailed(_ request: UInt64, reason: FrameSourceFailure) { lock.withLock { framesMap.removeValue(forKey: request) }?.finish(.failure(reason)) }
 }
 
+public enum FrameSourceWebmOutcome: Equatable, Sendable {
+    case frame(isLast: Bool, total: Int?)
+    case end(total: Int?)
+    case failed
+}
+
 public final class LottieFrameSourceSession {
     private struct Batch { let first: Int32, count: Int32, step: Int32, width: Int32, height: Int32, pixels: FrameSourcePixels }
 
-    private let source: FrameSourceProviding, data: Data, cache: Bool, lock = NSLock()
-    private var descriptor: FrameSourceDescriptor, reg: FrameSourceRegistration?, batch: Batch?, lastFrame: Int32?, strideStep: Int32 = 0, failed = false
+    private let source: FrameSourceProviding, data: Data, path: String?, cache: Bool, lock = NSLock()
+    private var descriptor: FrameSourceDescriptor, reg: FrameSourceRegistration?, batch: Batch?, lastFrame: Int32?, strideStep: Int32 = 0, failed = false, discoveredFrames: Int?
     public let info: FrameSourceInfo
 
-    public init?(source: FrameSourceProviding, descriptor: FrameSourceDescriptor, data: Data, cache: Bool = false, timeout: TimeInterval = 5, allowMainThread: Bool = false) {
-        guard allowMainThread || !Thread.isMainThread, !data.isEmpty,
-              case let .success((reg, info)) = SyncHub.shared.open(source, descriptor: descriptor, data: data, timeout: timeout) else { return nil }
-        (self.source, self.data, self.cache, self.descriptor, self.reg, self.info) = (source, data, cache, descriptor, reg, info)
+    public init?(source: FrameSourceProviding, descriptor: FrameSourceDescriptor, data: Data, path: String? = nil, cache: Bool = false, timeout: TimeInterval = 5, allowMainThread: Bool = false) {
+        guard allowMainThread || !Thread.isMainThread, !data.isEmpty || (path?.isEmpty == false),
+              case let .success((reg, info)) = SyncHub.shared.open(source, descriptor: descriptor, data: data, path: path, timeout: timeout) else { return nil }
+        (self.source, self.data, self.path, self.cache, self.descriptor, self.reg, self.info, self.discoveredFrames) = (source, data, path, cache, descriptor, reg, info, info.frames)
     }
 
     deinit { if let key = reg?.key { source.close(key) } }
 
     public var hasTerminalFailure: Bool { lock.withLock { failed } }
     public func startFrame() -> Int32 { 0 }
-    public func endFrame() -> Int32 { Int32(info.frames ?? 0) }
+    public func endFrame() -> Int32 { Int32(lock.withLock { discoveredFrames } ?? info.frames ?? 0) }
     public func fps() -> Int32 { info.rate }
     public func park() { if let key = lock.withLock({ reg?.key }) { source.park(key) } }
 
@@ -150,7 +165,7 @@ public final class LottieFrameSourceSession {
         if let currentKey {
             key = currentKey
         } else {
-            switch SyncHub.shared.open(source, descriptor: desc, data: data, timeout: timeout) {
+            switch SyncHub.shared.open(source, descriptor: desc, data: data, path: path, timeout: timeout) {
             case let .success((opened, _)):
                 let displaced = lock.withLock { () -> String? in
                     defer { reg = opened }
@@ -184,6 +199,62 @@ public final class LottieFrameSourceSession {
         case let .failure(reason):
             if Self.isPermanent(reason) { lock.withLock { failed = true } }
             return false
+        }
+    }
+
+    public func renderWebm(frame index: Int32, pixels: inout [UInt8], width: Int32, height: Int32, bytesPerRow: Int32, timeout: TimeInterval = 5) -> FrameSourceWebmOutcome {
+        guard index >= 0, width > 0, height > 0, bytesPerRow >= width * 4, bytesPerRow % 4 == 0,
+              Int(height) * Int(bytesPerRow) <= pixels.count else { return .failed }
+        let (knownTotal, currentKey, desc) = lock.withLock { (discoveredFrames, reg?.key, descriptor) }
+        if let knownTotal, Int(index) >= knownTotal { return .end(total: knownTotal) }
+        let key: String
+        if let currentKey {
+            key = currentKey
+        } else {
+            switch SyncHub.shared.open(source, descriptor: desc, data: data, path: path, timeout: timeout) {
+            case let .success((opened, _)):
+                let displaced = lock.withLock { () -> String? in
+                    defer { reg = opened }
+                    return reg?.key
+                }
+                if let displaced { source.close(displaced) }
+                key = opened.key
+            case let .failure(reason):
+                if Self.isPermanent(reason) { lock.withLock { failed = true } }
+                return .failed
+            }
+        }
+        let direct = source as? LottieFrameSource
+        if cache, let direct {
+            if bytesPerRow == width * 4, direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &pixels) {
+                let total = lock.withLock { discoveredFrames }
+                return .frame(isLast: total.map { Int(index) + 1 >= $0 } ?? false, total: total)
+            }
+            if bytesPerRow > width * 4 {
+                var tight = [UInt8](repeating: 0, count: Int(width) * 4 * Int(height))
+                if direct.readCachedFrame(key: key, frame: Int(index), width: width, height: height, into: &tight),
+                   Self.copy(from: FrameSourcePixels(rowBytes: Int(width) * 4, bytes: Data(tight), isLast: false), offset: 0, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow)) {
+                    let total = lock.withLock { discoveredFrames }
+                    return .frame(isLast: total.map { Int(index) + 1 >= $0 } ?? false, total: total)
+                }
+            }
+        }
+        switch SyncHub.shared.frames(source, key: key, first: Int(index), count: 1, step: 1, width: width, height: height, cache: cache, deferStore: cache && direct != nil, timeout: timeout) {
+        case let .success(fetched):
+            if cache, let direct { direct.storeCachedBatch(key: key, first: Int(index), count: 1, step: 1, width: width, height: height, pixels: fetched.bytes) }
+            let total = lock.withLock { () -> Int? in
+                if fetched.isLast && discoveredFrames == nil { discoveredFrames = Int(index) + 1 }
+                return discoveredFrames
+            }
+            guard Self.copy(from: fetched, offset: 0, width: Int(width), height: Int(height), into: &pixels, bytesPerRow: Int(bytesPerRow)) else { return .failed }
+            return .frame(isLast: fetched.isLast, total: total)
+        case let .failure(reason):
+            if reason == .invalidRequest {
+                let total = lock.withLock { discoveredFrames }
+                if let total, Int(index) >= total { return .end(total: total) }
+            }
+            if Self.isPermanent(reason) { lock.withLock { failed = true } }
+            return .failed
         }
     }
 

@@ -228,7 +228,6 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         case avatar(EnginePeer)
         case bundleImage(LocalBundleResource, PlatformColor?)
         case topic(ForumTopicIconResource)
-        case sticker(TelegramMediaFile, textColor: PlatformColor, tint: PlatformColor?)
     }
 
     static let prefix = "chathost:"
@@ -264,13 +263,11 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         switch item.source {
         case let .attribute(emoji):
             if let file = emoji.file, file.mimeType == "bundle/jpeg", let resource = file.resource as? LocalBundleResource {
-                return bundle(resource, tint: resource.color)
+                id = "\(imagePrefix)bundle:\(resource.name):\(resource.color.map(key) ?? "-"):\(resource.resize)"
+                source = .bundleImage(resource, resource.color)
             } else if let resource = emoji.file?.resource as? ForumTopicIconResource {
                 id = "\(imagePrefix)topic:\(resource.id.stringRepresentation)"
                 source = .topic(resource)
-            } else if let file = emoji.file, file.mimeType == "image/webp" {
-                id = "\(imagePrefix)sticker:\(file.resource.id.stringRepresentation):\(key(textColor)):\(emoji.color.map(key) ?? "-")"
-                source = .sticker(file, textColor: textColor, tint: emoji.color)
             } else {
                 let policy = override ?? item.playPolicy ?? .loop
                 id = "\(prefix)e:\(emoji.fileId):\(key(textColor)):\(emoji.color.map(key) ?? "-"):\(String(describing: policy))" + (tag.map { ":\($0)" } ?? "") + (checkStatus ? ":status" : "")
@@ -287,49 +284,37 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         return store(source, id: id)
     }
 
-    static func bundle(_ file: TelegramMediaFile, tint: PlatformColor? = nil) -> String? {
-        guard file.mimeType == "bundle/jpeg", let resource = file.resource as? LocalBundleResource,
-              let icon = TelegramVectorIcons.named(resource.name), icon.size.width > 0, icon.size.height > 0 else { return nil }
-        return bundle(resource, tint: tint ?? resource.color)
-    }
-
-    private static func bundle(_ resource: LocalBundleResource, tint: PlatformColor?) -> String {
-        store(.bundleImage(resource, tint), id: "\(prefix)bundle:\(resource.name):\(tint.map(key) ?? "-"):\(resource.resize)")
-    }
-
     private static let bundleArtworks = MemoryCache<String, LoomPixelImage>(maximumCount: 64)
-
-    private static func picture(of image: LoomPixelImage, in frame: CGRect, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
-        LoomRaster.image(in: size.bounds, scale: scale, flipped: false, space: deviceColorSpace) { $0.draw(image, in: frame) }
-    }
 
     static func bundleArtwork(_ file: TelegramMediaFile, side: CGFloat, template: Bool) -> LoomPixelImage? {
         guard file.mimeType == "bundle/jpeg", let resource = file.resource as? LocalBundleResource else { return nil }
-        let scale = System.backingScale
-        let key = "\(resource.name):\(side)@\(scale):\(template ? "-" : resource.color.map(Self.key) ?? "-"):\(resource.resize)"
+        return bundleImage(resource, size: CGSize(width: side, height: side), tint: template ? nil : resource.color, scale: System.backingScale)
+    }
+
+    private static func bundleImage(_ resource: LocalBundleResource, size: CGSize, tint: PlatformColor?, scale: CGFloat) -> LoomPixelImage? {
+        let key = "\(resource.name):\(size.width)x\(size.height)@\(scale):\(tint.map(Self.key) ?? "-"):\(resource.resize)"
         if let cached = bundleArtworks.value(forKey: key) { return cached }
         guard let icon = TelegramVectorIcons.named(resource.name), icon.size.width > 0, icon.size.height > 0 else { return nil }
-        let size = CGSize(width: side, height: side)
-        let image = icon.precomposed(template ? nil : resource.color, scale: scale)
+        let image = icon.precomposed(tint, scale: scale)
         let fitted = resource.resize ? icon.size.aspectFitted(size) : icon.size
         let frame = LoomImageTransform.drawRect(fitted, in: CGRect(origin: .zero, size: size), mode: "center")
-        guard let artwork = picture(of: image, in: frame, size: size, scale: scale) else { return nil }
+        guard let artwork = LoomRaster.image(in: size.bounds, scale: scale, flipped: false, space: deviceColorSpace, draw: { $0.draw(image, in: frame) }) else { return nil }
         bundleArtworks.insert(artwork, forKey: key)
         return artwork
     }
 
     private static func store(_ source: Source, id: String) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        if sources.updateValue(source, forKey: id) == nil {
-            order.append(id)
-            if order.count > limit {
-                let drop = order.prefix(order.count - limit / 2)
-                for old in drop { sources.removeValue(forKey: old) }
-                order.removeFirst(drop.count)
+        lock.withLock {
+            if sources.updateValue(source, forKey: id) == nil {
+                order.append(id)
+                if order.count > limit {
+                    let drop = order.prefix(order.count - limit / 2)
+                    for old in drop { sources.removeValue(forKey: old) }
+                    order.removeFirst(drop.count)
+                }
             }
+            return id
         }
-        return id
     }
 
     private static func key(_ color: PlatformColor) -> String {
@@ -337,11 +322,7 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         return String(format: "%.4f,%.4f,%.4f,%.4f", rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent)
     }
 
-    static func isRegistered(_ id: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return sources[id] != nil
-    }
+    static func isRegistered(_ id: String) -> Bool { source(id) != nil }
 
     func owns(_ name: String) -> Bool { name.hasPrefix(Self.qualifiedImagePrefix) }
 
@@ -349,12 +330,14 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         pipeline.loadImage(name, size: size, scale: scale, options: options, update: update)
     }
 
+    private static func source(_ id: String) -> Source? { lock.withLock { sources[id] } }
+
     private func loadStatic(_ name: String, size: CGSize, scale: CGFloat, deliver: @escaping LoomImagePipeline.Deliver) -> (() -> Void)? {
-        Self.lock.lock()
-        let source = Self.sources[String(name.dropFirst("emoji:".count))]
-        Self.lock.unlock()
         let signal: Signal<LoomPixelImage?, NoError>
-        switch source {
+        switch Self.source(String(name.dropFirst("emoji:".count))) {
+        case let .bundleImage(resource, tint):
+            deliver(Self.bundleImage(resource, size: size, tint: tint, scale: scale), true)
+            return nil
         case let .avatar(peer):
             guard let context else { return nil }
             let value = peer._asPeer()
@@ -365,9 +348,6 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
             let arguments = TransformImageArguments(corners: LoomImageOptions(), imageSize: size, boundingSize: size, scale: scale)
             signal = makeTopicIcon(resource.title, resource.iconColor)
                 |> map { $0.execute(arguments, $0.data)?.makeImage() }
-        case let .sticker(file, textColor, tint):
-            guard let context else { return nil }
-            signal = customEmojiImage(file, account: context.account, size: size, scale: scale, textColor: textColor, tint: tint)
         default:
             deliver(nil, true)
             return nil
@@ -381,74 +361,158 @@ final class ChatLoomDrawnInlineEmoji: LoomLayeredImageSource {
         return { disposable.dispose() }
     }
 
+    private struct FrameEmoji: LoomEncodableRecord {
+        let k, m: String
+        let c: String?
+        let p: Bool?
+        let x, y, w, h: Double
+    }
+
+    private static func frameKind(for file: TelegramMediaFile?) -> FrameSourceKind {
+        guard let file else { return .auto }
+        if file.isAnimatedSticker { return .lottie }
+        if file.isVideoSticker { return .videoWebm }
+        return .stillImage
+    }
+
+    private static func frameRect(for file: TelegramMediaFile?, in rect: CGRect) -> CGRect {
+        let target: CGSize
+        if let dims = file?.dimensions?.size, dims.width > 0, dims.height > 0 {
+            target = dims.aspectFitted(rect.size)
+        } else {
+            let side = min(rect.width, rect.height)
+            target = CGSize(width: side, height: side)
+        }
+        return CGRect(x: rect.midX - target.width / 2, y: rect.midY - target.height / 2, width: target.width, height: target.height)
+    }
+
+    private static func frameMode(_ policy: LottiePlayPolicy, still: Bool) -> String {
+        if still { return "still" }
+        switch policy {
+        case .loop: return "loop"
+        case let .loopAt(_, range): return "loop:from=\(range.lowerBound):to=\(range.upperBound)"
+        case .once: return "once:end=first"
+        case .onceEnd: return "once:end=last"
+        case let .toEnd(from): return "once:from=\(from):end=last"
+        case let .onceToFrame(frame): return "once:to=\(frame):end=last"
+        case let .framesCount(count): return count > 1 ? "once:to=\(count - 1):end=last" : "still"
+        case let .playCount(count): return count > 0 ? "once:count=\(count):end=first" : "still"
+        case .toStart: return "once:end=first"
+        }
+    }
+
+    func extractFrames(from layout: LoomHostTextLayout, registrations: inout [FrameSourceRegistration],
+                       seen: inout [FrameSourceDescriptor: FrameSourceRegistration], still override: Bool? = nil) -> (layout: LoomHostTextLayout, emojis: [Value]) {
+        guard !layout.emojis.isEmpty, let source = FrameSource.shared else { return (layout, []) }
+        let still = override ?? ((context?.isLite(.emoji) ?? false) || Platform.current.accessibility.reduceMotion)
+        var remaining: [(range: NSRange, id: String, rect: CGRect)] = []
+        var placed: [Value] = []
+        for item in layout.emojis {
+            guard case let .emoji(emoji, textColor, policy, _)? = Self.source(item.id) else {
+                remaining.append(item)
+                continue
+            }
+            if layout.spoilers.contains(where: { $0.rect.intersects(CGRect(x: item.rect.midX, y: item.rect.midY, width: 1, height: 1)) }) {
+                continue
+            }
+            let file = emoji.file
+            let kind = Self.frameKind(for: file)
+            let tintable: Bool
+            let tint: PlatformColor?
+            if let file {
+                tintable = emoji.color != nil || file.paintToText || isDefaultStatusesPackId(file.emojiReference)
+                tint = emoji.color ?? (isDefaultStatusesPackId(file.emojiReference) ? theme.colors.accent : (file.paintToText ? textColor : nil))
+            } else {
+                tintable = emoji.color != nil
+                tint = emoji.color ?? textColor
+            }
+            let descriptor = FrameSourceDescriptor(kind: kind, contentId: "emoji/\(emoji.fileId)", tintable: tintable)
+            let token: FrameSourceRegistration
+            if let existing = seen[descriptor] {
+                token = existing
+            } else if let created = source.register(descriptor, load: { [weak self] deliver in
+                if let self {
+                    return self.loadFrames(for: emoji, deliver: deliver)
+                }
+                deliver(nil)
+                return nil
+            }), !created.key.isEmpty, created.key.utf8.count <= 4096, !created.key.contains(":") {
+                seen[descriptor] = created
+                registrations.append(created)
+                token = created
+            } else {
+                remaining.append(item)
+                continue
+            }
+            let rect = Self.frameRect(for: file, in: item.rect)
+            let mode = Self.frameMode(policy, still: still || kind == .stillImage)
+            placed.append(FrameEmoji(k: token.key, m: mode, c: tint.map(ChatLoomTextBubble.color), p: file == nil ? true : nil,
+                                     x: rect.minX, y: rect.minY, w: rect.width, h: rect.height).loomValue)
+        }
+        return (remaining.count == layout.emojis.count ? layout : layout.withEmojis(remaining), placed)
+    }
+
+    private func loadFrames(for emoji: TextInputTextCustomEmojiAttribute, deliver: @escaping (FrameSourceLoaded?) -> Void) -> (() -> Void)? {
+        guard let context else {
+            deliver(nil)
+            return nil
+        }
+        let finished = Atomic(value: false)
+        func reply(_ loaded: FrameSourceLoaded?) {
+            if !finished.swap(true) {
+                deliver(loaded)
+            }
+        }
+        let group = DisposableSet()
+        func fetch(_ file: TelegramMediaFile) {
+            let kind = Self.frameKind(for: file)
+            let tintable = emoji.color != nil || file.paintToText || isDefaultStatusesPackId(file.emojiReference)
+            let data = (file.resource as? LocalBundleResource).map {
+                LocalBundleResources.data(name: $0.name, ext: $0.ext) |> runOn(resourcesQueue)
+            } ?? {
+                let mediaBox = context.account.postbox.mediaBox
+                let reference = file.packFileReference
+                group.add(fetchedMediaResource(mediaBox: mediaBox, userLocation: reference.userLocation, userContentType: reference.userContentType,
+                                               reference: reference.stickerResourceReference(file.resource)).start())
+                return mediaBox.resourceData(file.resource)
+            }()
+            group.add((data |> filter(\.complete) |> take(1) |> deliverOn(resourcesQueue)).start(next: { resourceData in
+                let path = kind == .videoWebm && !resourceData.storagePath.isEmpty ? resourceData.storagePath : nil
+                reply(resourceData.read().map { FrameSourceLoaded(data: $0, tintable: tintable, kind: kind, path: path) })
+            }, completed: {
+                reply(nil)
+            }))
+        }
+        if let file = emoji.file {
+            fetch(file)
+        } else {
+            group.add((context.inlinePacksContext.load(fileId: emoji.fileId) |> take(1) |> deliverOn(resourcesQueue)).start(next: { file in
+                guard let file else {
+                    reply(nil)
+                    return
+                }
+                fetch(file)
+            }, completed: {
+                reply(nil)
+            }))
+        }
+        return {
+            _ = finished.swap(true)
+            group.dispose()
+        }
+    }
+
     func inlineMedia(_ id: String, size: CGSize, tint: LoomColor) -> LoomInlineMedia? {
-        guard id.hasPrefix(Self.prefix) else { return fallback?.inlineMedia(id, size: size, tint: tint) }
-        return emojiMedia(id, size: size, fitContents: false)
+        fallback?.inlineMedia(id, size: size, tint: tint)
     }
 
     func reactionLayer(_ source: String, size: CGSize) -> LoomHostedLayer? {
-        return emojiMedia(String(source.dropFirst(Self.reactionPrefix.count)), size: size, fitContents: true)
-    }
-
-    private func emojiMedia(_ id: String, size: CGSize, fitContents: Bool) -> (LoomInlineMedia & LoomHostedLayer)? {
-        Self.lock.lock()
-        let registered = Self.sources[id]
-        Self.lock.unlock()
-        if case let .bundleImage(resource, tint)? = registered {
-            return ChatLoomBundleMedia(resource: resource, tint: tint, size: size)
-        }
-        guard let source = registered, let context else { return nil }
-        guard case let .emoji(emoji, textColor, policy, checkStatus) = source else { return nil }
+        let id = String(source.dropFirst(Self.reactionPrefix.count))
+        guard case let .emoji(emoji, textColor, policy, checkStatus)? = Self.source(id), let context else { return nil }
         return LoomAnimatedEmoji(InlineStickerItemLayer(account: context.account, inlinePacksContext: context.inlinePacksContext, emoji: emoji, size: size,
-                                                        playPolicy: policy, checkStatus: checkStatus, textColor: textColor, fitContents: fitContents)) {
+                                                        playPolicy: policy, checkStatus: checkStatus, textColor: textColor, fitContents: true)) {
             [weak context] in context?.isLite(.emoji) == false
         }
-    }
-}
-
-private extension LoomImage {
-    var layerContents: Any {
-        #if canImport(AppKit) && !LOOM_PORTABLE
-        return nsImage
-        #else
-        return precomposed(nil)
-        #endif
-    }
-}
-
-private final class ChatLoomBundleMedia: LoomSlotArtwork {
-    private let artwork = SimpleLayer()
-    private let natural: CGSize
-    private let resize: Bool
-
-    init?(resource: LocalBundleResource, tint: PlatformColor?, size: CGSize) {
-        guard let icon = TelegramVectorIcons.named(resource.name), icon.size.width > 0, icon.size.height > 0 else { return nil }
-        natural = icon.size
-        resize = resource.resize
-        super.init(playsMedia: false)
-        layer.masksToBounds = true
-        layer.addSublayer(artwork)
-        if let tint {
-            let mask = SimpleLayer()
-            mask.contents = icon.layerContents
-            artwork.backgroundColor = tint.cgColor
-            artwork.mask = mask
-        } else {
-            artwork.contents = icon.layerContents
-        }
-        layout(size, scale: System.backingScale)
-    }
-
-    private func layout(_ size: CGSize, scale: CGFloat) {
-        let fitted = resize ? natural.aspectFitted(size) : natural
-        artwork.frame = CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2, width: fitted.width, height: fitted.height)
-        artwork.contentsScale = scale
-        artwork.mask?.frame = artwork.bounds
-        artwork.mask?.contentsScale = scale
-    }
-
-    override func arrangeSlot(_ slot: any LoomMediaSlot, size: CGSize, scale: CGFloat, theme: LoomTheme) {
-        layout(size, scale: scale)
     }
 }
 

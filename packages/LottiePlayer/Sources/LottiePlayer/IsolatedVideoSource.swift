@@ -112,14 +112,25 @@ public final class IsolatedVideoSource {
     }
 
     public static func open(path: String, hardware: Bool = false, capacity: Int = 1, patience: Double = 10, cancellation: MediaDecodeOpenCancellation? = nil, isCancelled: @escaping () -> Bool = { false }, completion: @escaping (IsolatedVideoSource?) -> Void) {
+        open(makeInput: { IsolatedMediaFileInput(path: path, cancellation: cancellation).map { ($0, $0.size, $0.identity) } }, hardware: hardware, capacity: capacity, patience: patience, cancellation: cancellation, isCancelled: isCancelled, completion: completion)
+    }
+
+    public static func open(data: Data, hardware: Bool = false, capacity: Int = 1, patience: Double = 10, cancellation: MediaDecodeOpenCancellation? = nil, isCancelled: @escaping () -> Bool = { false }, completion: @escaping (IsolatedVideoSource?) -> Void) {
+        open(makeInput: { IsolatedMediaDataInput(data: data).map { ($0, $0.size, $0.identity) } }, hardware: hardware, capacity: capacity, patience: patience, cancellation: cancellation, isCancelled: isCancelled, completion: completion)
+    }
+
+    private static func open(makeInput: @escaping () -> (any MediaDecodeInputSource, Int64, String)?, hardware: Bool, capacity: Int, patience: Double, cancellation: MediaDecodeOpenCancellation?, isCancelled: @escaping () -> Bool, completion: @escaping (IsolatedVideoSource?) -> Void) {
         let queue = DispatchQueue.global(qos: .userInitiated)
         queue.async {
-            guard !isCancelled(), let input = IsolatedMediaFileInput(path: path, cancellation: cancellation) else { completion(nil); return }
+            guard !isCancelled(), let (input, size, identity) = makeInput() else {
+                completion(nil)
+                return
+            }
             let deadline = DispatchTime.now() + patience
             var busy = MediaDecodeBackoff(initial: 0.01, maximum: 0.2)
             func attempt() {
                 guard !isCancelled() else { completion(nil); return }
-                openIsolatedMedia(input: input, audio: false, hardware: hardware, cancellation: cancellation) { result in
+                MediaDecodeClient.shared.open(input: input, size: size, identity: identity, audio: false, hardware: hardware, ignoreEditList: false, prefetchVideo: false, cancellation: cancellation) { result in
                     if case .failure(.busy) = result, !isCancelled(), DispatchTime.now() < deadline {
                         queue.asyncAfter(deadline: .now() + busy.next()) { attempt() }
                         return

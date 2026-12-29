@@ -4,10 +4,11 @@ use crate::key::{
     parse_named_key,
 };
 use crate::limits::{
-    DEFAULT_MAX_IN_FLIGHT, MAXIMUM_FRAME_BYTES, MAXIMUM_JSON_SIZE, MAXIMUM_REPLY_FRAME_BYTES,
-    MAXIMUM_ROW_BYTES, byte_count, is_valid_batch, is_valid_dimensions, is_valid_timing,
-    mirror_rows_bgra,
+    DEFAULT_MAX_IN_FLIGHT, MAX_FPS, MAXIMUM_FRAME_BYTES, MAXIMUM_FRAME_INDEX, MAXIMUM_JSON_SIZE,
+    MAXIMUM_REPLY_FRAME_BYTES, MAXIMUM_ROW_BYTES, MIN_FPS, byte_count, is_valid_batch,
+    is_valid_dimensions, is_valid_timing, mirror_rows_bgra,
 };
+use crate::media::{RetryPolicy, VideoTrack, resolve_loaded_kind};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -66,6 +67,8 @@ pub enum Action {
     ResolveName { key: String, generation: u64, prefix: String, name: String },
     DropBytes { key: String },
     CleanLoop { key: String, since_bits: u64 },
+    RetryOpen { key: String, generation: u64, delay_ms: u32 },
+    CancelRetry { key: String, generation: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,15 +116,18 @@ enum EntryState {
     Closed,
     Resolving { generation: u64 },
     FetchingBytes { generation: u64 },
+    WaitingRetry { generation: u64, tintable: bool },
     OpeningHelper { generation: u64, attempt: u8, tintable: bool },
-    Open { generation: u64, handle: Option<i64>, info: OpenInfo, start: i32, end: i32 },
-    ReopeningLoad { generation: u64, info: OpenInfo, start: i32, end: i32 },
-    ReopeningHelper { generation: u64, info: OpenInfo, start: i32, end: i32 },
+    Open { generation: u64, handle: Option<i64>, info: OpenInfo, start: i32, end: Option<i32> },
+    ReopeningLoad { generation: u64, info: OpenInfo, start: i32, end: Option<i32> },
+    ReopeningHelper { generation: u64, info: OpenInfo, start: i32, end: Option<i32> },
     Failed,
 }
 
 struct Entry {
     descriptor: Option<CanonicalDescriptor>,
+    effective_kind: Option<SourceKind>,
+    retry: RetryPolicy,
     override_colors: Vec<ColorValue>,
     registrations: usize,
     is_resolved: bool,
@@ -175,7 +181,7 @@ pub struct FrameSource {
     active_ops: HashSet<ActiveOp>,
     queued_ops: VecDeque<QueuedOp>,
     cache: FrameCache,
-    cached_meta: HashMap<String, (OpenInfo, i32, i32)>,
+    cached_meta: HashMap<String, (OpenInfo, i32, Option<i32>, Option<SourceKind>)>,
     max_in_flight: usize,
     next_generation: u64,
 }
@@ -212,8 +218,11 @@ impl FrameSource {
     pub fn register(&mut self, descriptor: Descriptor) -> Option<String> {
         let canonical = descriptor.canonicalize()?;
         let key = key_for_canonical(&canonical);
+        let initial_kind = (canonical.kind != SourceKind::Auto).then_some(canonical.kind);
         let entry = self.entries.entry(key.clone()).or_insert_with(|| Entry {
             descriptor: Some(canonical),
+            effective_kind: initial_kind,
+            retry: RetryPolicy::default(),
             override_colors: Vec::new(),
             registrations: 0,
             is_resolved: false,
@@ -243,6 +252,14 @@ impl FrameSource {
         self.entries.get(key).and_then(|entry| entry.descriptor.as_ref())
     }
 
+    pub fn effective_kind(&self, key: &str) -> Option<SourceKind> {
+        self.entries.get(key).and_then(|entry| {
+            entry.effective_kind.or_else(|| {
+                entry.descriptor.as_ref().and_then(|d| (d.kind != SourceKind::Auto).then_some(d.kind))
+            })
+        })
+    }
+
     pub fn open(&mut self, key: &str) -> StepOutput {
         let mut out = StepOutput::default();
         if self.entries.contains_key(key) {
@@ -250,8 +267,6 @@ impl FrameSource {
                 let entry = &self.entries[key];
                 if entry.registrations == 0 && !entry.is_resolved {
                     Err(FailureReason::UnknownKey)
-                } else if entry.descriptor.as_ref().is_some_and(|d| d.kind == SourceKind::VideoWebm) {
-                    Err(FailureReason::UnsupportedVideo)
                 } else {
                     Ok(())
                 }
@@ -274,6 +289,7 @@ impl FrameSource {
             match entry.state {
                 EntryState::Resolving { .. }
                 | EntryState::FetchingBytes { .. }
+                | EntryState::WaitingRetry { .. }
                 | EntryState::OpeningHelper { .. } => {}
                 EntryState::Open { info, .. }
                 | EntryState::ReopeningLoad { info, .. }
@@ -283,8 +299,12 @@ impl FrameSource {
                 EntryState::Closed | EntryState::Failed => {
                     self.next_generation += 1;
                     let generation = self.next_generation;
-                    if let Some((info, start, end)) = cached_resume {
+                    entry.retry.reset();
+                    if let Some((info, start, end, kind)) = cached_resume {
                         entry.has_bytes = false;
+                        if kind.is_some() {
+                            entry.effective_kind = kind;
+                        }
                         entry.state = EntryState::Open { generation, handle: None, info, start, end };
                         out.replies.push(Reply::OpenReady { key: key.to_owned(), info });
                     } else if entry.is_resolved {
@@ -326,6 +346,8 @@ impl FrameSource {
                     key.to_owned(),
                     Entry {
                         descriptor: None,
+                        effective_kind: None,
+                        retry: RetryPolicy::default(),
                         override_colors: parsed.key_path_colors,
                         registrations: 0,
                         is_resolved: true,
@@ -372,12 +394,7 @@ impl FrameSource {
             self.fail_pending_open_for(key, FailureReason::InvalidRequest, &mut out);
             return out;
         };
-        if canonical.kind == SourceKind::VideoWebm {
-            entry.state = EntryState::Failed;
-            out.replies.push(Reply::OpenFailed { key: key.to_owned(), reason: FailureReason::UnsupportedVideo });
-            self.fail_pending_open_for(key, FailureReason::UnsupportedVideo, &mut out);
-            return out;
-        }
+        entry.effective_kind = (canonical.kind != SourceKind::Auto).then_some(canonical.kind);
         entry.descriptor = Some(canonical);
         entry.state = EntryState::FetchingBytes { generation };
         out.actions.push(Action::LoadBytes { key: key.to_owned(), generation });
@@ -397,6 +414,18 @@ impl FrameSource {
     }
 
     pub fn bytes_loaded(&mut self, key: &str, generation: u64, byte_len: usize, tintable: Option<bool>) -> StepOutput {
+        self.bytes_loaded_with_kind(key, generation, byte_len, tintable, None, &[])
+    }
+
+    pub fn bytes_loaded_with_kind(
+        &mut self,
+        key: &str,
+        generation: u64,
+        byte_len: usize,
+        tintable: Option<bool>,
+        loaded_kind: Option<SourceKind>,
+        bytes_prefix: &[u8],
+    ) -> StepOutput {
         let mut out = StepOutput::default();
         let Some(entry) = self.entries.get_mut(key) else {
             return out;
@@ -407,6 +436,12 @@ impl FrameSource {
                     self.fail_open_entry(key, FailureReason::InvalidRequest, &mut out);
                     return out;
                 }
+                let registered_kind = entry.descriptor.as_ref().map_or(SourceKind::Lottie, |d| d.kind);
+                let Some(resolved_kind) = resolve_loaded_kind(registered_kind, loaded_kind, bytes_prefix) else {
+                    self.fail_open_entry(key, FailureReason::InvalidRequest, &mut out);
+                    return out;
+                };
+                entry.effective_kind = Some(resolved_kind);
                 let resolved_tintable = tintable.unwrap_or_else(|| entry.descriptor.as_ref().is_some_and(|d| d.tintable));
                 entry.has_bytes = true;
                 entry.state = EntryState::OpeningHelper { generation, attempt: 1, tintable: resolved_tintable };
@@ -421,6 +456,10 @@ impl FrameSource {
                     self.fail_all_requests_for(key, FailureReason::InvalidReply, &mut out);
                     self.pump(&mut out);
                     return out;
+                }
+                if entry.effective_kind.is_none() {
+                    let registered_kind = entry.descriptor.as_ref().map_or(SourceKind::Lottie, |d| d.kind);
+                    entry.effective_kind = resolve_loaded_kind(registered_kind, loaded_kind, bytes_prefix);
                 }
                 entry.has_bytes = true;
                 entry.state = EntryState::ReopeningHelper { generation, info, start, end };
@@ -437,6 +476,18 @@ impl FrameSource {
         let state = self.entries.get(key).map(|e| e.state);
         match state {
             Some(EntryState::FetchingBytes { generation: g }) if g == generation => {
+                let is_auto = self.entries.get(key).is_some_and(|e| {
+                    e.descriptor.as_ref().is_some_and(|d| d.kind == SourceKind::Auto)
+                });
+                if is_auto
+                    && let Some(entry) = self.entries.get_mut(key)
+                    && let Some(delay_ms) = entry.retry.next_delay_ms(true)
+                {
+                    let tintable = entry.descriptor.as_ref().is_some_and(|d| d.tintable);
+                    entry.state = EntryState::WaitingRetry { generation, tintable };
+                    out.actions.push(Action::RetryOpen { key: key.to_owned(), generation, delay_ms });
+                    return out;
+                }
                 self.fail_open_entry(key, FailureReason::LoadFailed, &mut out);
             }
             Some(EntryState::ReopeningLoad { generation: g, info, start, end }) if g == generation => {
@@ -447,6 +498,28 @@ impl FrameSource {
                 self.pump(&mut out);
             }
             _ => {}
+        }
+        out
+    }
+
+    pub fn retry_ready(&mut self, key: &str, generation: u64) -> StepOutput {
+        let mut out = StepOutput::default();
+        let Some(entry) = self.entries.get_mut(key) else {
+            return out;
+        };
+        let EntryState::WaitingRetry { generation: current, tintable } = entry.state else {
+            return out;
+        };
+        if current != generation {
+            return out;
+        }
+        if entry.has_bytes {
+            entry.state = EntryState::OpeningHelper { generation, attempt: 2, tintable };
+            self.enqueue_open(key, generation);
+            self.pump(&mut out);
+        } else {
+            entry.state = EntryState::FetchingBytes { generation };
+            out.actions.push(Action::LoadBytes { key: key.to_owned(), generation });
         }
         out
     }
@@ -463,6 +536,21 @@ impl FrameSource {
         end: i32,
         fps: i32,
     ) -> StepOutput {
+        self.helper_opened_media(key, generation, handle, width, height, start, Some(end), fps)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn helper_opened_media(
+        &mut self,
+        key: &str,
+        generation: u64,
+        handle: i64,
+        width: i32,
+        height: i32,
+        start: i32,
+        end: Option<i32>,
+        fps: i32,
+    ) -> StepOutput {
         let mut out = StepOutput::default();
         self.active_ops.remove(&ActiveOp::Open { key: key.to_owned(), generation });
         let Some(entry) = self.entries.get_mut(key) else {
@@ -472,10 +560,20 @@ impl FrameSource {
             self.pump(&mut out);
             return out;
         };
-        let valid = handle > 0
-            && is_valid_dimensions(width, height)
-            && is_valid_timing(start, end, fps)
-            && end > start;
+        let valid = match end {
+            Some(end_frame) => {
+                handle > 0
+                    && is_valid_dimensions(width, height)
+                    && is_valid_timing(start, end_frame, fps)
+                    && end_frame > start
+            }
+            None => {
+                handle > 0
+                    && is_valid_dimensions(width, height)
+                    && start == 0
+                    && (MIN_FPS..=MAX_FPS).contains(&fps)
+            }
+        };
         match entry.state {
             EntryState::OpeningHelper { generation: current, tintable, .. } if current == generation => {
                 if !valid {
@@ -486,10 +584,11 @@ impl FrameSource {
                     self.pump(&mut out);
                     return out;
                 }
+                entry.retry.reset();
                 let info = OpenInfo {
                     width: width as u32,
                     height: height as u32,
-                    frames: Some((end - start) as usize),
+                    frames: end.map(|e| (e - start) as usize),
                     rate: fps as u32,
                     tintable,
                 };
@@ -538,9 +637,17 @@ impl FrameSource {
             EntryState::ReopeningHelper { generation: current, info: old_info, start: old_start, end: old_end }
                 if current == generation =>
             {
+                let effective_end = match (old_end, end) {
+                    (Some(known), None) => Some(known),
+                    (_, next) => next,
+                };
+                let end_matches = match (old_end, end) {
+                    (Some(a), Some(b)) => a == b,
+                    (Some(_), None) | (None, None) | (None, Some(_)) => true,
+                };
                 let matches = valid
                     && start == old_start
-                    && end == old_end
+                    && end_matches
                     && fps as u32 == old_info.rate
                     && width as u32 == old_info.width
                     && height as u32 == old_info.height;
@@ -555,12 +662,16 @@ impl FrameSource {
                     self.pump(&mut out);
                     return out;
                 }
+                let next_info = OpenInfo {
+                    frames: effective_end.map(|e| (e - start) as usize).or(old_info.frames),
+                    ..old_info
+                };
                 entry.state = EntryState::Open {
                     generation,
                     handle: Some(handle),
-                    info: old_info,
+                    info: next_info,
                     start,
-                    end,
+                    end: effective_end,
                 };
                 let mut waiting: Vec<u64> = self
                     .requests
@@ -603,7 +714,15 @@ impl FrameSource {
         };
         match entry.state {
             EntryState::OpeningHelper { generation: current, attempt, tintable } if current == generation => {
-                if retryable && attempt == 1 {
+                let kind = entry.effective_kind.unwrap_or(SourceKind::Lottie);
+                if retryable && matches!(kind, SourceKind::VideoWebm | SourceKind::StillImage) {
+                    if let Some(delay_ms) = entry.retry.next_delay_ms(true) {
+                        entry.state = EntryState::WaitingRetry { generation, tintable };
+                        out.actions.push(Action::RetryOpen { key: key.to_owned(), generation, delay_ms });
+                    } else {
+                        self.fail_open_entry(key, reason, &mut out);
+                    }
+                } else if retryable && attempt == 1 {
                     entry.state = EntryState::OpeningHelper { generation, attempt: 2, tintable };
                     self.enqueue_open(key, generation);
                 } else {
@@ -668,6 +787,7 @@ impl FrameSource {
         let (generation, handle, info, start, end, already_reopening) = match entry.state {
             EntryState::Resolving { generation }
             | EntryState::FetchingBytes { generation }
+            | EntryState::WaitingRetry { generation, .. }
             | EntryState::OpeningHelper { generation, .. } => {
                 if !cached {
                     entry.has_uncached_reader = true;
@@ -700,13 +820,13 @@ impl FrameSource {
                 return out;
             }
         };
-        if !cached {
-            entry.has_uncached_reader = true;
-        }
         let Some(batch) = Self::checked_batch(first, count, step, width, height, start, end) else {
             out.replies.push(Reply::FramesFailed { request, reason: FailureReason::InvalidRequest });
             return out;
         };
+        if !cached {
+            entry.has_uncached_reader = true;
+        }
         if handle.is_some() {
             self.requests.insert(
                 request,
@@ -749,7 +869,7 @@ impl FrameSource {
     }
 
     pub fn helper_frames_ok(&mut self, request: u64, row_bytes: usize, byte_len: usize) -> StepOutput {
-        self.helper_frames_ok_inner(request, row_bytes, byte_len, None)
+        self.helper_frames_ok_inner(request, row_bytes, byte_len, None, None, false, None)
     }
 
     pub fn helper_frames_ok_timed(
@@ -760,14 +880,31 @@ impl FrameSource {
         now: f64,
         slow: bool,
     ) -> StepOutput {
-        self.helper_frames_ok_inner(request, row_bytes, byte_len, Some((now, slow)))
+        self.helper_frames_ok_inner(request, row_bytes, byte_len, None, None, false, Some((now, slow)))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn helper_frames_ok_media(
+        &mut self,
+        request: u64,
+        row_bytes: usize,
+        byte_len: usize,
+        delivered_count: usize,
+        discovered_frames: Option<usize>,
+        eof: bool,
+    ) -> StepOutput {
+        self.helper_frames_ok_inner(request, row_bytes, byte_len, Some(delivered_count), discovered_frames, eof, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn helper_frames_ok_inner(
         &mut self,
         request: u64,
         row_bytes: usize,
         byte_len: usize,
+        delivered_override: Option<usize>,
+        discovered_frames: Option<usize>,
+        eof: bool,
         timing: Option<(f64, bool)>,
     ) -> StepOutput {
         let mut out = StepOutput::default();
@@ -781,7 +918,7 @@ impl FrameSource {
             self.pump(&mut out);
             return out;
         };
-        let (start, end) = match entry.state {
+        let (start, mut end) = match entry.state {
             EntryState::Open { generation, start, end, .. }
             | EntryState::ReopeningHelper { generation, start, end, .. }
             | EntryState::ReopeningLoad { generation, start, end, .. }
@@ -795,27 +932,47 @@ impl FrameSource {
                 return out;
             }
         };
+        let requested_count = in_flight.batch.count as usize;
+        let count = delivered_override.unwrap_or(requested_count);
         let width = in_flight.batch.width as usize;
         let height = in_flight.batch.height as usize;
-        let count = in_flight.batch.count as usize;
         let min_row = width.checked_mul(4);
         let frame_bytes = row_bytes.checked_mul(height);
         let expected = frame_bytes.and_then(|size| size.checked_mul(count));
-        let fits = min_row.is_some_and(|min_row| row_bytes >= min_row)
+        let fits = count > 0
+            && count <= requested_count
+            && min_row.is_some_and(|min_row| row_bytes >= min_row)
             && row_bytes <= MAXIMUM_ROW_BYTES
             && row_bytes % 4 == 0
             && frame_bytes.is_some_and(|size| size <= MAXIMUM_FRAME_BYTES)
             && expected == Some(byte_len);
         if fits {
+            if let Some(total) = discovered_frames
+                && total > 0
+                && total <= MAXIMUM_FRAME_INDEX as usize
+                && end.is_none_or(|known| start.saturating_add(total as i32) < known)
+            {
+                let discovered_end = start.saturating_add(total as i32);
+                end = Some(discovered_end);
+                match &mut entry.state {
+                    EntryState::Open { info, end: state_end, .. }
+                    | EntryState::ReopeningHelper { info, end: state_end, .. }
+                    | EntryState::ReopeningLoad { info, end: state_end, .. } => {
+                        *state_end = Some(discovered_end);
+                        info.frames = Some(total);
+                    }
+                    _ => {}
+                }
+            }
             let mirror = entry.descriptor.as_ref().is_some_and(|d| d.mirror);
-            let last_frame = in_flight.batch.frame + (in_flight.batch.count - 1) * in_flight.batch.step;
-            let is_last = last_frame >= end - 1;
+            let last_frame = in_flight.batch.frame + (count as i32 - 1) * in_flight.batch.step;
+            let is_last = eof || end.is_some_and(|e| last_frame >= e - 1);
             if let Some((now, slow)) = timing {
                 if slow {
                     entry.clean_covered = None;
                     entry.clean_finished = false;
-                } else {
-                    let contiguous = in_flight.batch.count == 1 || in_flight.batch.step <= 2;
+                } else if let Some(known_end) = end {
+                    let contiguous = count == 1 || in_flight.batch.step <= 2;
                     let step = in_flight.batch.step.max(1);
                     if entry.clean_finished && in_flight.batch.frame <= start {
                         if let Some(since) = entry.clean_since {
@@ -842,7 +999,7 @@ impl FrameSource {
                         entry.clean_finished = false;
                     }
                     if let Some(covered) = entry.clean_covered
-                        && covered.saturating_add(step) >= end
+                        && covered.saturating_add(step) >= known_end
                     {
                         entry.clean_finished = true;
                     }
@@ -977,12 +1134,14 @@ impl FrameSource {
             return out;
         }
         let state = entry.state;
+        let saved_kind = entry.effective_kind;
         entry.state = EntryState::Closed;
         entry.has_uncached_reader = false;
         entry.has_bytes = false;
         entry.clean_since = None;
         entry.clean_covered = None;
         entry.clean_finished = false;
+        entry.retry.reset();
         let drop_entry = entry.registrations == 0;
         if key.starts_with("fs_") {
             if let EntryState::Open { info, start, end, .. }
@@ -990,7 +1149,7 @@ impl FrameSource {
             | EntryState::ReopeningLoad { info, start, end, .. } = state
                 && self.cache.has_any_for(key)
             {
-                self.cached_meta.insert(key.to_owned(), (info, start, end));
+                self.cached_meta.insert(key.to_owned(), (info, start, end, saved_kind));
                 if self.cached_meta.len() > 256 {
                     let cache = &self.cache;
                     self.cached_meta.retain(|k, _| cache.has_any_for(k));
@@ -1011,6 +1170,9 @@ impl FrameSource {
             EntryState::Resolving { .. } => {}
             EntryState::FetchingBytes { generation } | EntryState::ReopeningLoad { generation, .. } => {
                 out.actions.push(Action::CancelBytes { key: key.to_owned(), generation });
+            }
+            EntryState::WaitingRetry { generation, .. } => {
+                out.actions.push(Action::CancelRetry { key: key.to_owned(), generation });
             }
             EntryState::OpeningHelper { generation, .. } | EntryState::ReopeningHelper { generation, .. } => {
                 self.queued_ops.retain(|op| {
@@ -1052,14 +1214,14 @@ impl FrameSource {
         {
             return out;
         }
-        let EntryState::Open { generation, handle: Some(handle), info, start, end } = entry.state else {
+        let EntryState::Open { generation, handle: Some(handle), info, start, end: Some(known_end) } = entry.state else {
             return out;
         };
-        if !self.cache.has_complete_loop(key, start, end) {
+        if !self.cache.has_complete_loop(key, start, known_end) {
             return out;
         }
         if let Some(entry) = self.entries.get_mut(key) {
-            entry.state = EntryState::Open { generation, handle: None, info, start, end };
+            entry.state = EntryState::Open { generation, handle: None, info, start, end: Some(known_end) };
         }
         out.actions.push(Action::HelperClose { handle });
         out
@@ -1084,13 +1246,13 @@ impl FrameSource {
         };
         let batch = Self::checked_batch(first, count, step, width, height, start, end)?;
         let frame_bytes = byte_count(batch.height, batch.bytes_per_row)?;
-        let encoded = self.cache.lookup_batch(key, width, height, batch.frame, count, batch.step, frame_bytes)?;
+        let encoded = self.cache.lookup_batch(key, width, height, batch.frame, batch.count as usize, batch.step, frame_bytes)?;
         let last_frame = batch.frame + (batch.count - 1) * batch.step;
         Some(CacheReadPlan {
             encoded,
             row_bytes: batch.bytes_per_row as usize,
             frame_bytes,
-            is_last: last_frame >= end - 1,
+            is_last: end.is_some_and(|e| last_frame >= e - 1),
         })
     }
 
@@ -1114,7 +1276,7 @@ impl FrameSource {
         };
         let batch = Self::checked_batch(first, count, step, width, height, start, end)?;
         let frame_bytes = byte_count(batch.height, batch.bytes_per_row)?;
-        if frame_bytes.checked_mul(count)? != raw_len {
+        if frame_bytes.checked_mul(batch.count as usize)? != raw_len {
             return None;
         }
         let mirror = entry.descriptor.as_ref().is_some_and(|d| d.mirror);
@@ -1125,7 +1287,7 @@ impl FrameSource {
             row_bytes: batch.bytes_per_row as usize,
             frame_bytes,
             mirror,
-            is_last: last_frame >= end - 1,
+            is_last: end.is_some_and(|e| last_frame >= e - 1),
         })
     }
 
@@ -1262,8 +1424,8 @@ impl FrameSource {
                     let batch = req.batch;
                     enum RenderAction {
                         Dispatch(i64),
-                        WaitReopenHelper(OpenInfo, i32, i32),
-                        WaitReopenLoad(OpenInfo, i32, i32),
+                        WaitReopenHelper(OpenInfo, i32, Option<i32>),
+                        WaitReopenLoad(OpenInfo, i32, Option<i32>),
                         AlreadyReopening,
                         Fail(FailureReason),
                     }
@@ -1350,8 +1512,12 @@ impl FrameSource {
         width: u32,
         height: u32,
         start: i32,
-        end: i32,
+        end: Option<i32>,
     ) -> Option<BatchSpec> {
+        let Some(known_end) = end else {
+            let track = VideoTrack { width, height, rate: 30, known_frames: None };
+            return track.checked_batch(first, count, step, width, height);
+        };
         let first_i32 = i32::try_from(first).ok()?;
         let count_i32 = i32::try_from(count).ok()?;
         let step_i32 = i32::try_from(step).ok()?;
@@ -1369,7 +1535,7 @@ impl FrameSource {
         }
         let span = count_i32.checked_sub(1)?.checked_mul(step_i32)?;
         let last = lottie_frame.checked_add(span)?;
-        if last >= end {
+        if last >= known_end {
             return None;
         }
         Some(BatchSpec {
@@ -1769,12 +1935,72 @@ mod tests {
     }
 
     #[test]
-    fn video_webm_fails_with_clear_reason_without_opening_helper() {
+    fn video_webm_deduplicates_hundred_opens_discovers_frames_and_caches_loop() {
         let mut source = FrameSource::default();
-        let key = source
+        let desc = Descriptor {
+            kind: SourceKind::VideoWebm,
+            content_id: "media/0/777".into(),
+            tintable: false,
+            fitz_modifier: None,
+            color: None,
+            key_path_colors: Vec::new(),
+            mirror: false,
+        };
+        let key = source.register(desc).unwrap();
+        let first = source.open(&key);
+        assert_eq!(first.actions, vec![Action::LoadBytes { key: key.clone(), generation: 1 }]);
+        for _ in 1..100 {
+            let dup = source.open(&key);
+            assert!(dup.actions.is_empty());
+            assert!(dup.replies.is_empty());
+        }
+        let loaded = source.bytes_loaded_with_kind(&key, 1, 4096, Some(false), Some(SourceKind::VideoWebm), &[]);
+        assert_eq!(loaded.actions, vec![Action::HelperOpen { key: key.clone(), generation: 1 }]);
+        assert_eq!(source.effective_kind(&key), Some(SourceKind::VideoWebm));
+
+        let opened = source.helper_opened_media(&key, 1, 90, 512, 512, 0, None, 30);
+        assert_eq!(
+            opened.replies,
+            vec![Reply::OpenReady {
+                key: key.clone(),
+                info: OpenInfo { width: 512, height: 512, frames: None, rate: 30, tintable: false },
+            }]
+        );
+
+        let r1 = source.frames_with_mode(1, &key, 0, 4, 1, 16, 16, true);
+        assert!(matches!(r1.actions.as_slice(), [Action::HelperRender { request: 1, .. }]));
+        let ok1 = source.helper_frames_ok_media(1, 64, 4 * 16 * 64, 4, None, false);
+        assert!(matches!(ok1.replies.as_slice(), [Reply::FramesReady { request: 1, count: 4, is_last: false, .. }]));
+        assert!(source.cache_put(&key, 0, 4, 1, 16, 16, &vec![7u8; 4 * 16 * 64]).is_some());
+
+        let r2 = source.frames_with_mode(2, &key, 4, 4, 1, 16, 16, true);
+        assert!(matches!(r2.actions.as_slice(), [Action::HelperRender { request: 2, .. }]));
+        let ok2 = source.helper_frames_ok_media(2, 64, 2 * 16 * 64, 2, Some(6), true);
+        assert!(matches!(ok2.replies.as_slice(), [Reply::FramesReady { request: 2, count: 2, is_last: true, .. }]));
+        assert!(source.cache_put(&key, 4, 2, 1, 16, 16, &vec![9u8; 2 * 16 * 64]).is_some());
+
+        let hit = source.cache_get(&key, 0, 4, 1, 16, 16).unwrap();
+        assert!(!hit.1 && hit.2.len() == 4 * 16 * 64);
+        let tail = source.cache_get(&key, 4, 2, 1, 16, 16).unwrap();
+        assert!(tail.1 && tail.2.len() == 2 * 16 * 64);
+        let oob = source.frames(3, &key, 6, 1, 1, 16, 16);
+        assert_eq!(oob.replies, vec![Reply::FramesFailed { request: 3, reason: FailureReason::InvalidRequest }]);
+
+        let parked = source.park(&key);
+        assert_eq!(parked.actions, vec![Action::HelperClose { handle: 90 }]);
+        for _ in 0..99 {
+            assert!(source.close(&key).actions.is_empty());
+        }
+        assert_eq!(source.close(&key).actions, vec![Action::DropBytes { key }]);
+    }
+
+    #[test]
+    fn still_image_and_auto_kind_resolve_and_retry_without_permanent_failure() {
+        let mut source = FrameSource::default();
+        let still_key = source
             .register(Descriptor {
-                kind: SourceKind::VideoWebm,
-                content_id: "media/0/777".into(),
+                kind: SourceKind::StillImage,
+                content_id: "emoji/still".into(),
                 tintable: false,
                 fitz_modifier: None,
                 color: None,
@@ -1782,11 +2008,64 @@ mod tests {
                 mirror: false,
             })
             .unwrap();
-        let out = source.open(&key);
-        assert!(out.actions.is_empty());
+        assert_eq!(source.open(&still_key).actions, vec![Action::LoadBytes { key: still_key.clone(), generation: 1 }]);
+        let open_still = source.bytes_loaded_with_kind(&still_key, 1, 512, Some(false), Some(SourceKind::StillImage), &[]);
+        assert_eq!(open_still.actions, vec![Action::HelperOpen { key: still_key.clone(), generation: 1 }]);
+        let retry_still = source.helper_open_failed(&still_key, 1, FailureReason::HelperLost, true);
+        assert_eq!(retry_still.actions, vec![Action::RetryOpen { key: still_key.clone(), generation: 1, delay_ms: 200 }]);
+        let reopened_still = source.retry_ready(&still_key, 1);
+        assert_eq!(reopened_still.actions, vec![Action::HelperOpen { key: still_key.clone(), generation: 1 }]);
+        let ready_still = source.helper_opened(&still_key, 1, 51, 128, 128, 0, 1, 1);
         assert_eq!(
-            out.replies,
-            vec![Reply::OpenFailed { key, reason: FailureReason::UnsupportedVideo }]
+            ready_still.replies,
+            vec![Reply::OpenReady {
+                key: still_key.clone(),
+                info: OpenInfo { width: 128, height: 128, frames: Some(1), rate: 1, tintable: false },
+            }]
+        );
+        assert_eq!(
+            source.frames(1, &still_key, 1, 1, 1, 16, 16).replies,
+            vec![Reply::FramesFailed { request: 1, reason: FailureReason::InvalidRequest }]
+        );
+
+        let auto_key = source
+            .register(Descriptor {
+                kind: SourceKind::Auto,
+                content_id: "emoji/unknown-9".into(),
+                tintable: false,
+                fitz_modifier: None,
+                color: None,
+                key_path_colors: Vec::new(),
+                mirror: false,
+            })
+            .unwrap();
+        assert_eq!(source.open(&auto_key).actions, vec![Action::LoadBytes { key: auto_key.clone(), generation: 2 }]);
+        let failed_once = source.bytes_failed(&auto_key, 2);
+        assert!(failed_once.replies.is_empty());
+        assert_eq!(failed_once.actions, vec![Action::RetryOpen { key: auto_key.clone(), generation: 2, delay_ms: 200 }]);
+        assert_eq!(source.retry_ready(&auto_key, 2).actions, vec![Action::LoadBytes { key: auto_key.clone(), generation: 2 }]);
+        let webp_header = b"RIFF\x20\x00\x00\x00WEBPVP8 ";
+        let auto_loaded = source.bytes_loaded_with_kind(&auto_key, 2, 1024, Some(true), None, webp_header);
+        assert_eq!(source.effective_kind(&auto_key), Some(SourceKind::StillImage));
+        assert_eq!(auto_loaded.actions, vec![Action::HelperOpen { key: auto_key.clone(), generation: 2 }]);
+
+        let cancelled_key = source
+            .register(Descriptor {
+                kind: SourceKind::Auto,
+                content_id: "emoji/cancel-retry".into(),
+                tintable: false,
+                fitz_modifier: None,
+                color: None,
+                key_path_colors: Vec::new(),
+                mirror: false,
+            })
+            .unwrap();
+        source.open(&cancelled_key);
+        let retry = source.bytes_failed(&cancelled_key, 3);
+        assert_eq!(retry.actions, vec![Action::RetryOpen { key: cancelled_key.clone(), generation: 3, delay_ms: 200 }]);
+        assert_eq!(
+            source.close(&cancelled_key).actions,
+            vec![Action::CancelRetry { key: cancelled_key.clone(), generation: 3 }, Action::DropBytes { key: cancelled_key }]
         );
     }
 

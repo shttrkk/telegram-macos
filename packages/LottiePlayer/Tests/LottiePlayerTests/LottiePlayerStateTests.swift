@@ -95,34 +95,6 @@ final class LottiePlayerStateTests: XCTestCase {
         XCTAssertNotEqual(anim30.cacheKey, anim60.cacheKey)
     }
 
-    func testFinishedCacheRestoresTimingAndRepeatedFrames() throws {
-        let id = UUID().uuidString
-        let directory = NSTemporaryDirectory() + "lottie-index-\(id)/"
-        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: directory) }
-        let animation = makeAnimation(id: id)
-        let pixels = [UInt8](repeating: 42, count: animation.bufferSize)
-        func openCache() -> LottieFileSupplyment {
-            LottieFileSupplyment(animation, bufferSize: animation.bufferSize, queue: Queue(), directory: directory)
-        }
-        do {
-            let cache = openCache()
-            cache.initialize(fps: 24, startFrame: 2, endFrame: 4)
-            cache.addFrame(pixels: pixels, frame: 2)
-            cache.addFrame(pixels: pixels, frame: 3)
-            XCTAssertNil(cache.readFrame(frame: 2))
-            cache.markFinished()
-            XCTAssertEqual(cache.readFrame(frame: 2), pixels)
-        }
-        let restored = openCache()
-        XCTAssertTrue(restored.isFinished)
-        XCTAssertEqual([restored.fps, restored.startFrame, restored.endFrame], [24, 2, 4])
-        XCTAssertEqual(restored.readFrame(frame: 2), pixels)
-        guard case .sameAsPrevious? = restored.readFrame(frame: 3, previousFrame: 2) else {
-            return XCTFail("Expected the repeated frame to reuse its predecessor")
-        }
-    }
-
     func testFrameStepAdvancesEvenlyAndFiresLastTrigger() {
         final class StubContainer: RenderContainer {
             let key: LottieAnimationEntryKey
@@ -316,23 +288,61 @@ final class LottiePlayerStateTests: XCTestCase {
         withExtendedLifetime(context) {}
     }
 
-    private func makeWebm(cachedEnd: Int32 = 0, frames: Int = 0) throws -> (animation: LottieAnimation, cache: LottieFileSupplyment) {
-        let id = UUID().uuidString
+    private final class MockWebmSource: FrameSourceProviding {
+        private let lock = NSLock()
+        private var sinks: [FrameSourceSink] = []
+        let totalFrames: Int
+        let initialFrames: Int?
+        var openCalls: [String] = [], parkedKeys: [String] = [], closedKeys: [String] = []
+        var lastDescriptor: FrameSourceDescriptor?
+
+        init(totalFrames: Int, initialFrames: Int? = nil) {
+            self.totalFrames = totalFrames
+            self.initialFrames = initialFrames
+        }
+
+        func register(_ descriptor: FrameSourceDescriptor, load: @escaping FrameSourceLoader) -> FrameSourceRegistration? {
+            lock.withLock { lastDescriptor = descriptor }
+            return FrameSourceRegistration(key: "\(descriptor.kind.rawValue)-\(descriptor.contentId)") {}
+        }
+        func resolve(_: String, _: @escaping (String) -> FrameSourceResolved?) {}
+        func attach(_ sink: FrameSourceSink?) {
+            lock.withLock {
+                guard let sink else { return sinks.removeAll() }
+                if !sinks.contains(where: { $0 === sink }) { sinks.append(sink) }
+            }
+        }
+        func open(_ key: String) {
+            lock.withLock { () -> [FrameSourceSink] in
+                openCalls.append(key)
+                return sinks
+            }.forEach { $0.opened(key, info: FrameSourceInfo(width: 16, height: 16, frames: initialFrames, rate: 24, tintable: false)) }
+        }
+        func frames(_ request: UInt64, key: String, first: Int, count: Int, step: Int, width: Int32, height: Int32) {
+            frames(request, key: key, first: first, count: count, step: step, width: width, height: height, cache: false)
+        }
+        func frames(_ request: UInt64, key: String, first: Int, count: Int, step: Int, width: Int32, height: Int32, cache: Bool) {
+            let recipients = lock.withLock { sinks }
+            guard first < totalFrames else {
+                recipients.forEach { $0.framesFailed(request, reason: .invalidRequest) }
+                return
+            }
+            let rowBytes = Int(width) * 4
+            let bytes = Data(repeating: UInt8(truncatingIfNeeded: first + 1), count: rowBytes * Int(height))
+            recipients.forEach { $0.frames(request, pixels: FrameSourcePixels(rowBytes: rowBytes, bytes: bytes, isLast: first + 1 >= totalFrames)) }
+        }
+        func park(_ key: String) { lock.withLock { parkedKeys.append(key) } }
+        func close(_ key: String) { lock.withLock { closedKeys.append(key) } }
+    }
+
+    private func makeWebmAnimation(id: String = UUID().uuidString) throws -> LottieAnimation {
         let directory = NSTemporaryDirectory() + "webm-end-\(id)/"
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "sample.webm"
+        try Data([0x1A, 0x45, 0xDF, 0xA3]).write(to: URL(fileURLWithPath: path))
         let key = LottieAnimationEntryKey(key: .bundle("webm-\(id)"), size: CGSize(width: 16, height: 16), backingScale: 1)
-        let animation = LottieAnimation(compressed: Data((directory + "missing.webm").utf8), key: key, type: .webm, cachePurpose: .temporaryLZ4(.chat))
-        let cache = LottieFileSupplyment(animation, bufferSize: animation.bufferSize, queue: Queue(), comparesFrames: false, directory: directory)
-        cache.initialize(fps: 24, startFrame: 0, endFrame: cachedEnd)
-        for frame in 0 ..< frames {
-            cache.addFrame(pixels: [UInt8](repeating: UInt8(frame), count: animation.bufferSize), frame: Int32(frame))
-        }
-        return (animation, cache)
-    }
-
-    private func webmRenderer(isolated: Bool, _ webm: (animation: LottieAnimation, cache: LottieFileSupplyment)) throws -> RenderContainer {
-        isolated ? WebmRenderer(animation: webm.animation, path: "", fileSupplyment: webm.cache) : try XCTUnwrap(webm.animation.initialize())
+        return LottieAnimation(compressed: Data(path.utf8), key: key, type: .webm, cachePurpose: .temporaryLZ4(.chat))
     }
 
     private func assertEnd(_ renderer: RenderContainer, at frame: Int32, file: StaticString = #filePath, line: UInt = #line) {
@@ -341,86 +351,65 @@ final class LottiePlayerStateTests: XCTestCase {
         }
     }
 
-    func testWebmRenderersKeepTheFirstPositiveEndFrameAndCacheItOnce() throws {
-        for isolated in [false, true] {
-            let webm = try makeWebm()
-            webm.cache.markFinished()
-            let renderer = try webmRenderer(isolated: isolated, webm)
-            let other = try webmRenderer(isolated: isolated, webm)
-            func check(end: Int32, cachedEnd: Int32, cachedFps: Int32, line: UInt = #line) {
-                XCTAssertEqual(renderer.endFrame, end, "isolated \(isolated)", line: line)
-                XCTAssertEqual(webm.cache.endFrame, cachedEnd, "isolated \(isolated)", line: line)
-                XCTAssertEqual(webm.cache.fps, cachedFps, "isolated \(isolated)", line: line)
-            }
-            let fps = Int32(renderer.fps)
-            assertEnd(renderer, at: 0)
-            check(end: 180, cachedEnd: 0, cachedFps: 24)
-            assertEnd(renderer, at: 4)
-            check(end: 4, cachedEnd: 4, cachedFps: fps)
-            XCTAssertEqual(other.endFrame, 180)
-
-            webm.cache.initialize(fps: 7, startFrame: 0, endFrame: 4)
-            for frame: Int32 in [4, 6, 2, 0] {
-                assertEnd(renderer, at: frame)
-                check(end: 4, cachedEnd: 4, cachedFps: 7)
-            }
-            webm.cache.initialize(fps: 7, startFrame: 0, endFrame: 9)
-            assertEnd(renderer, at: 9)
-            check(end: 4, cachedEnd: 9, cachedFps: 7)
-            assertEnd(renderer, at: 4)
-            check(end: 4, cachedEnd: 4, cachedFps: fps)
+    func testWebmFrameSourceRendererDiscoversEndLoopsAndDeduplicates() throws {
+        let previousSource = FrameSource.shared
+        let mock = MockWebmSource(totalFrames: 3)
+        FrameSource.install(mock)
+        defer { FrameSource.install(previousSource) }
+        let animation = try makeWebmAnimation()
+        let done = DispatchSemaphore(value: 0)
+        final class Box { var items: [RenderContainer] = [] }
+        let box = Box()
+        DispatchQueue.global().async {
+            box.items = (0 ..< 100).compactMap { _ in animation.initialize() }
+            done.signal()
         }
-    }
-
-    func testWebmRenderersReuseACachedEndAndRestartAfterTheLastFrame() throws {
-        for isolated in [false, true] {
-            let known = try makeWebm(cachedEnd: 12)
-            known.cache.markFinished()
-            let cached = try webmRenderer(isolated: isolated, known)
-            XCTAssertEqual(cached.endFrame, 12)
-            assertEnd(cached, at: 5)
-            XCTAssertEqual(cached.endFrame, 12)
-            XCTAssertEqual(known.cache.endFrame, 12)
-            XCTAssertEqual(known.cache.fps, 24)
-
-            let webm = try makeWebm(frames: 3)
-            webm.cache.markFinished()
-            let renderer = try webmRenderer(isolated: isolated, webm)
-            for _ in 0 ..< 2 {
-                for frame: Int32 in 0 ..< 3 {
-                    XCTAssertEqual(renderer.render(at: frame, frames: [], previousFrame: nil)?.frame, frame)
-                }
-                assertEnd(renderer, at: 3)
-                XCTAssertEqual(renderer.endFrame, 3)
-                XCTAssertEqual(webm.cache.endFrame, 3)
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual([box.items.count, Set(mock.openCalls).count], [100, 1])
+        XCTAssertEqual(mock.lastDescriptor?.kind, .videoWebm)
+        XCTAssertEqual(box.items[0].endFrame, 180)
+        for _ in 0 ..< 2 {
+            for frame: Int32 in 0 ..< 3 {
+                XCTAssertEqual(box.items[0].render(at: frame, frames: [], previousFrame: nil)?.frame, frame)
             }
+            assertEnd(box.items[0], at: 3)
+            XCTAssertEqual(box.items[0].endFrame, 3)
         }
+        box.items[0].markFinished()
+        XCTAssertFalse(mock.parkedKeys.isEmpty)
+        box.items.removeAll()
+        XCTAssertEqual(mock.closedKeys.count, 100)
     }
 
     func testWebmPlaybackLoopsAtTheDetectedEnd() throws {
-        let webm = try makeWebm(frames: 3)
-        webm.cache.markFinished()
+        let previousSource = FrameSource.shared
+        let mock = MockWebmSource(totalFrames: 3)
+        FrameSource.install(mock)
+        defer { FrameSource.install(previousSource) }
+        let animation = try makeWebmAnimation()
         let looped = expectation(description: "Played two loops")
         var displayed: [Int32] = []
-        let context = AnimationPlayerContext(webm.animation, displayFrame: { frame, _ in
+        let context = AnimationPlayerContext(animation, displayFrame: { frame, _ in
             displayed.append(frame.frame)
             if displayed.count == 7 { looped.fulfill() }
         }, release: {}, updateState: { _ in })
         wait(for: [looped], timeout: 4)
         XCTAssertEqual(context.totalFrames, 3)
-        XCTAssertEqual(webm.cache.endFrame, 3)
-        webm.animation.runOnQueue.sync {
+        animation.runOnQueue.sync {
             XCTAssertEqual(Array(displayed.prefix(7)), [0, 1, 2, 0, 1, 2, 0])
         }
     }
 
     func testFramesDoNotPileUpWhileTheMainThreadIsBusy() throws {
-        let webm = try makeWebm(frames: 3), drawn = Atomic(value: 0)
-        webm.cache.markFinished()
+        let previousSource = FrameSource.shared
+        let mock = MockWebmSource(totalFrames: 3)
+        FrameSource.install(mock)
+        defer { FrameSource.install(previousSource) }
+        let animation = try makeWebmAnimation(), drawn = Atomic(value: 0)
         let shown = expectation(description: "Goes on afterwards")
         shown.expectedFulfillmentCount = 5
         shown.assertForOverFulfill = false
-        let context = AnimationPlayerContext(webm.animation, displayFrame: { _, _ in
+        let context = AnimationPlayerContext(animation, displayFrame: { _, _ in
             _ = drawn.modify { $0 + 1 }
             lottieDispatchMain { shown.fulfill() }
         }, release: {}, updateState: { _ in })
@@ -431,14 +420,14 @@ final class LottiePlayerStateTests: XCTestCase {
     }
 
     func testWebmExportDistinguishesAStoppedDecoderFromTheLastFrame() throws {
-        let webm = try makeWebm()
+        let animation = try makeWebmAnimation()
         for failed in [false, true] {
             var first = true
-            let renderer = WebmExportRenderer(animation: webm.animation, reader: .init(fps: 24) {
+            let renderer = WebmExportRenderer(animation: animation, reader: .init(fps: 24) {
                 guard first else { return failed ? .unavailable : .end }
                 first = false
-                return .pixels([UInt8](repeating: 0, count: webm.animation.bufferSize), fromCache: false)
-            }, fileSupplyment: nil)
+                return .pixels([UInt8](repeating: 0, count: animation.bufferSize), fromCache: false)
+            })
             XCTAssertNotNil(renderer.renderWaiting(at: 0, timeout: 1))
             XCTAssertNil(renderer.renderWaiting(at: 1, timeout: 1))
             XCTAssertEqual(renderer.hasTerminalFailure, failed)
@@ -446,30 +435,30 @@ final class LottiePlayerStateTests: XCTestCase {
         }
     }
 
-    func testWebmDecoderEndIsRecordedButWaitingAndFailureAreNot() throws {
-        let exported = try makeWebm()
-        let export = try webmRenderer(isolated: false, exported)
+    func testWebmDecoderEndIsRecordedButFailureIsNot() throws {
+        let previousSource = FrameSource.shared
+        FrameSource.install(nil)
+        defer { FrameSource.install(previousSource) }
+        let missing = LottieAnimation(compressed: Data((NSTemporaryDirectory() + "missing-\(UUID().uuidString).webm").utf8),
+                                      key: LottieAnimationEntryKey(key: .bundle("missing-webm"), size: CGSize(width: 16, height: 16), backingScale: 1),
+                                      type: .webm, cachePurpose: .none)
+        let export = try XCTUnwrap(missing.initialize())
         assertEnd(export, at: 3)
         XCTAssertEqual(export.endFrame, 3)
-        XCTAssertEqual(exported.cache.endFrame, 3)
 
-        let webm = try makeWebm()
-        let opening = DispatchSemaphore(value: 0)
-        let failed = expectation(description: "Rejected the source")
-        let renderer = WebmRenderer(animation: webm.animation, path: "", fileSupplyment: webm.cache, isCancelled: {
-            opening.wait()
-            return true
-        }) { accepted in
-            XCTAssertFalse(accepted)
-            failed.fulfill()
+        let mock = MockWebmSource(totalFrames: 0)
+        FrameSource.install(mock)
+        let animation = try makeWebmAnimation()
+        let ready = DispatchSemaphore(value: 0)
+        var built: RenderContainer?
+        DispatchQueue.global().async {
+            built = animation.initialize()
+            ready.signal()
         }
-        guard case .waiting = renderer.renderResult(at: 3, frames: [], previousFrame: nil) else { return XCTFail("Expected to wait") }
-        XCTAssertEqual(renderer.endFrame, 180)
-        opening.signal()
-        wait(for: [failed], timeout: 4)
+        XCTAssertEqual(ready.wait(timeout: .now() + 5), .success)
+        let renderer = try XCTUnwrap(built)
         guard case .failed = renderer.renderResult(at: 3, frames: [], previousFrame: nil) else { return XCTFail("Expected a failure") }
         XCTAssertEqual(renderer.endFrame, 180)
-        XCTAssertEqual(webm.cache.endFrame, 0)
     }
 
     func testFrameSourceHundredIdenticalEmojiOpenOnceAndPreserveBehavior() throws {
