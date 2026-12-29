@@ -13,7 +13,7 @@
  "packages/ChatListUI:tests": 4,
  "packages/ChatMessageContent": 7,
  "packages/ChatMessageContent:tests": 2,
- "packages/ChatUI": 59,
+ "packages/ChatUI": 45,
  "packages/ChatUI:tests": 11,
  "packages/DataUsageUI:tests": 1,
  "packages/EmojiCatalog:tests": 1,
