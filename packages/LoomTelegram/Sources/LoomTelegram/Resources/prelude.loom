@@ -2616,6 +2616,7 @@ component SegmentPicker(titles, selected, overlapping = false, position = nil) {
     }
 }
 component TintedMedia(name, ink = "text") { Media(name).color(ink) }
+component FrameMedia(source, tint = nil) { Media(source).tint(tint) }
 component TintedIcon(name, ink = "", size = nil) {
     Image(name).tint(ink).contentMode("fit").frame(width: size, height: size).accessibility(role: "none")
 }

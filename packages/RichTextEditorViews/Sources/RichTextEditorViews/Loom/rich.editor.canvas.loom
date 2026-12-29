@@ -1,0 +1,23 @@
+state emojis = []
+state loaded = [:]
+state area = [0, 0, 0, 0]
+
+ZStack(alignment: .topLeading) {
+    Spacer()
+    for e in emojis key e.id {
+        if e.p && !loaded[e.k] {
+            ShimmerDisc(size: min(e.w, e.h), area: area, at: [e.x, e.y])
+                .offset(x: e.x, y: e.y)
+                .hitThrough()
+                .accessibility(role: "none")
+                .id("\(e.id)-p")
+        }
+        FrameMedia(source: "frames:\(e.k):\(e.m)", tint: e.c)
+            .frame(width: e.w, height: e.h)
+            .offset(x: e.x, y: e.y)
+            .hitThrough()
+            .accessibility(role: "none")
+            .id(e.id)
+            .onChange { if e.p && newValue.event == "load" { loaded[e.k] = true } }
+    }
+}

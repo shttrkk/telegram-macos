@@ -1109,3 +1109,23 @@ test "the left and right keys mark the suggestion on that side, also in a right-
     expect(keyForward("right", false) && !keyForward("left", false))
     expect(keyForward("left", true) && !keyForward("right", true))
 }
+
+test "Frame-source stickers show shimmer until loaded and custom emoji clues keep frames media" {
+    set(width: 414)
+    handle("update", args: [[[
+        "id": "stickers", "kind": "stickerRow", "height": 83, "gridWidth": 414, "gridScale": 2, "columns": 5,
+        "cells": [
+            ["id": "stickers:0", "media": "frames:k1:loop", "width": 82.5, "height": 82.5, "label": "Sticker"]
+        ]
+    ]], "stickers", -1, false])
+    expect(element("stickers:0.artwork").exists && element("stickers:0.shimmer").exists)
+    handle("stickerReady", args: ["frames:k1:loop"])
+    expect(element("stickers:0.artwork").exists && !element("stickers:0.shimmer").exists)
+
+    handle("update", args: [[[
+        "id": "emoji", "kind": "emoji", "height": 40,
+        "customEmoji": [["media": "frames:k2:loop", "tint": "#112233ff", "customText": "😀", "requiresPremium": false]],
+        "plainEmoji": []
+    ]], "emoji", -1, false])
+    expect(rows[0].cells[0].media == "frames:k2:loop" && rows[0].cells[0].action == "emoji:0")
+}
