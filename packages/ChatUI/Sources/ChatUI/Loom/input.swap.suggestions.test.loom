@@ -96,3 +96,15 @@ test "zero matches and empty queries still return an insertion plan" {
     handle("replacementCandidate", args: [true, false])
     expect(replacementRun.count == 0)
 }
+
+test "frame-backed swap rows show shimmer until emojiReady and honor reducedMotion" {
+    handle("place", args: [100, 80, 300, true, false, true, [
+        ["id": "1", "k": "fs_1", "m": "loop", "c": "#112233", "w": 28, "h": 28, "alt": "🙂"],
+        ["id": "2", "k": "fs_2", "m": "still", "w": 30, "h": 20]
+    ]])
+    expect(element("swap.1").exists && element("swap.1.p").exists && element("swap.2.p").exists)
+    handle("emojiReady", args: ["fs_1"])
+    expect(!element("swap.1.p").exists && element("swap.2.p").exists)
+    set(reducedMotion: true)
+    expect(state("reducedMotion"))
+}

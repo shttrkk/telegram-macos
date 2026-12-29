@@ -104,23 +104,16 @@ final class CanvasAppKitTests: AppKitTestCase {
         XCTAssertEqual(box.currentParagraph().runs.last?.attributes.fontFamily, "Courier")
     }
 
-    func test_emojiFarOutsideTheBoundsAreHiddenOnce() {
-        let canvas = DocumentCanvasSession(), layer = CountingLayer()
+    func test_emojiFrameOverlayPlacesMediaInCanvas() throws {
+        let canvas = DocumentCanvasSession()
         var attributes = CharacterAttributes()
         attributes.emoji = EmojiRef(id: "123", instanceID: "first", altText: "👋")
-        canvas.emojiLayerProvider = { _, _ in EditorEmojiLayer(layer) }
+        canvas.emojiFrameProvider = { id, _ in EditorEmojiFrame(key: "k_\(id)", mode: "loop") }
         canvas.setParagraphs([ParagraphBlock(id: BlockID("p"), runs: [TextRun(text: "\u{FFFC}", attributes: attributes)])], width: 320)
         canvas.frame = CGRect(x: 0, y: 0, width: 320, height: 120)
         canvas.layoutSubtreeIfNeeded()
-        layer.visibilityWrites = 0
-        canvas.view.bounds.origin.y = 500
-        canvas.cullEmojiLayers()
-        canvas.cullEmojiLayers()
-        XCTAssertTrue(layer.isHidden)
-        canvas.view.bounds.origin.y = 0
-        canvas.cullEmojiLayers()
-        XCTAssertFalse(layer.isHidden)
-        XCTAssertEqual(layer.visibilityWrites, 2)
+        let media = try XCTUnwrap(canvas.emojiOverlay.element(id: "first"))
+        XCTAssertEqual(media.style.image, "frames:k_123:loop")
     }
 
     func testCanvasHasNoParentOutsideAWindow() {

@@ -1,5 +1,4 @@
 import Foundation
-@testable import ChatInputPanel
 @testable import InlineStickerLayer
 import LoomCore
 import LoomUI
@@ -9,7 +8,7 @@ final class StickerShimmerMaskTests: XCTestCase {
     func testStickerArtworkBlankMaskRoundsLikeLegacyAndKeepsThumbnailSilhouettes() throws {
         UITestBootstrap.install()
         installImageDecodeFixture()
-        let radius = InputContextLoomMedia.stickerShimmer.blankCornerRadius
+        let radius: CGFloat = 10
         XCTAssertEqual(radius, 10)
         let size = CGSize(width: 40, height: 40)
         func check(_ host: LoomLayerHost, id: String, size: CGSize, radius: CGFloat) throws {

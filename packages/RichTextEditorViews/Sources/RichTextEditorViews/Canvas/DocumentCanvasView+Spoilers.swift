@@ -105,7 +105,10 @@ extension DocumentCanvasSession {
         spoilerSelection = coverage?.selection
         hasHiddenSpoilers = !covers.isEmpty
         reconcileSpoilerDust(covers)
-        if hideChanged { needsDisplay = true }
+        if hideChanged {
+            syncEmojiViews()
+            needsDisplay = true
+        }
     }
 
     private func reconcileSpoilerDust(_ covers: [(key: SpoilerKey, canvasLineRects: [CGRect])]) {

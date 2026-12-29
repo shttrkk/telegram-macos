@@ -13,7 +13,6 @@ import Strings
 import ColorPalette
 import Localization
 import TelegramContext
-import InlineStickerLayer
 import TelegramTheme
 import TelegramUtils
 import TelegramMedia
@@ -147,11 +146,13 @@ final class EditorSession: LoomDraftSession, LoomScreenLibrary {
             paste()
         }
 
-        editor.canvas.emojiLayerProvider = { [weak context] id, size in
+        editor.canvas.emojiFrameProvider = { [weak context] id, textColor in
             guard let context, let fileId = Int64(id) else { return nil }
-            let emoji = TextInputTextCustomEmojiAttribute(fileId: fileId, file: emojiCache.files[id], emoji: "")
-            let layer = InlineStickerItemLayer(account: context.account, inlinePacksContext: context.inlinePacksContext, emoji: emoji, size: size)
-            return EditorEmojiLayer(layer, hosted: { layer.superview = $0 as? PlatformHost }, setPlayable: { layer.isPlayable = $0 })
+            let file = emojiCache.files[id]
+            guard let reg = EmojiFrames.register(fileId: fileId, file: file, context: context, textColor: textColor) else { return nil }
+            let isStatic = file.map { !$0.isAnimatedSticker && !$0.isVideoSticker } ?? false
+            return EditorEmojiFrame(registration: reg.registration, mode: EmojiFramePlayback.loop.mode(still: context.isLite(.emoji) || isStatic),
+                                    tint: reg.tint?.loomSRGBHex(uppercase: false), placeholder: true, aspectSize: file?.dimensions?.size)
         }
 
         RichTextEditorCoordinator.installSyntaxHighlighter(on: editor, theme: { theme })

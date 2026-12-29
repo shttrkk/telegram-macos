@@ -1,9 +1,13 @@
+import motion
+
 meta background = "clear"
 meta acceptsFocus = false
 meta structuralAnimation = 0.2
 meta keepsTimers = true
 
 state rows = []
+state reducedMotion = false from motion.reduced()
+state emojiLoaded = [:]
 state bubble = nil
 state permitted = false
 state ranked = []
@@ -63,6 +67,10 @@ on place(anchorX, anchorY, availableWidth, visible, animated, first, nextRows) {
     spot = ["x": x, "y": anchorY - 55, "w": width, "visible": visible, "move": animated && !first]
 }
 
+on emojiReady(k) {
+    emojiLoaded[k] = true
+}
+
 on close() {
     leaving = true
     after(0.2) { emit("left") }
@@ -76,7 +84,7 @@ func bubblePath(w, n) {
 }
 
 component Suggestions(width) {
-    SwapSuggestions(width: width, rows: rows)
+    SwapSuggestions(width: width, rows: map(rows, item => [...item, "rm": reducedMotion, "loaded": item.k != nil && emojiLoaded[item.k] == true]))
 }
 
 ZStack(alignment: .topLeading) {

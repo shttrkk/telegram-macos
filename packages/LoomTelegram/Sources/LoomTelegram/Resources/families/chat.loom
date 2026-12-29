@@ -3277,8 +3277,15 @@ component SwapSuggestions(width, rows) {
     ScrollView(.horizontal, wheel: "horizontal") {
         List(.horizontal, spacing: 0) {
             for item in rows key item.id {
+                let w = item.w ?? 30
+                let h = item.h ?? 30
+                let src = item.k ? "frames:\(item.k):\(item.rm ? "still" : (item.m ?? "loop"))" : item.media
                 ZStack {
-                    Media(item.media).frame(width: 30, height: 30)
+                    if item.k && !item.loaded {
+                        ShimmerBlock(radius: 4).frame(width: w, height: h).hitThrough().accessibility(role: "none").id("swap.\(item.id).p")
+                    }
+                    Media(src).tint(item.c).frame(width: w, height: h)
+                        .onChange { if item.k && newValue.event == "load" { emit("emojiReady", item.k) } }
                 }
                     .frame(width: 40, height: 40)
                     .cornerRadius(5)
@@ -4056,20 +4063,46 @@ component HashtagSuggestionRow(title, titleColor, limit, height, fill) {
     }.pixelCenter("round").frame(height: height).fillWidth().background(fill)
 }
 component EmojiSuggestionCell(clue, selected) {
+    let w = clue.w ?? 30
+    let h = clue.h ?? 30
+    let src = clue.k ? "frames:\(clue.k):\(clue.rm ? "still" : (clue.m ?? "loop"))" : clue.media
     ZStack {
         Rect().frame(width: 32, height: 32).background(selected ? "accent" : "clear").cornerRadius(5)
-        if clue.media {
-            Media(clue.media).frame(width: 30, height: 30)
+        if src {
+            if clue.k && !clue.loaded {
+                ShimmerBlock(radius: 4).frame(width: w, height: h).hitThrough().accessibility(role: "none")
+            }
+            Media(src).tint(clue.c).frame(width: w, height: h)
+                .onChange { if clue.k && newValue.event == "load" { emit("emojiReady", clue.k) } }
         } else {
             Text(clue.text).font(size: 24).lineLimit(1).offset(x: 1, y: 1)
         }
     }.frame(width: 40, height: 40)
 }
 component StickerSuggestionCell(item, selected) {
+    let boxW = max(1, round(item.width - 8))
+    let boxH = max(1, round(item.height - 8))
+    let w = item.w ?? boxW
+    let h = item.h ?? boxH
+    let src = item.k ? "frames:\(item.k):\(item.rm ? "still" : (item.m ?? "loop"))" : item.media
     ZStack {
-        Media(item.media).frame(width: max(1, round(item.width - 8)), height: max(1, round(item.height - 8))).id(item.id + ".artwork")
+        if item.k && !item.loaded {
+            ShimmerBlock(radius: 10).frame(width: boxW, height: boxH).hitThrough().accessibility(role: "none").id(item.id + ".p")
+        }
+        Media(src).tint(item.c).frame(width: w, height: h).id(item.id + ".artwork")
+            .onChange { if item.k && newValue.event == "load" { emit("emojiReady", item.k) } }
     }.pixelCenter("round").frame(width: max(0, item.width - 4), height: max(0, item.height - 4))
         .background(selected ? "accent" : "clear").cornerRadius(5)
+}
+component MediaSuggestionTile(item, width, height) {
+    let src = item.k ? "frames:\(item.k):\(item.rm ? "still" : (item.m ?? "loop"))" : item.media
+    ZStack {
+        if item.k && !item.loaded {
+            ShimmerBlock(radius: 4).frame(width: width, height: height).hitThrough().accessibility(role: "none").id(item.id + ".p")
+        }
+        Media(src).tint(item.c).frame(width: width, height: height).id(item.id + ".artwork")
+            .onChange { if item.k && newValue.event == "load" { emit("emojiReady", item.k) } }
+    }.frame(width: width, height: height)
 }
 component InlineAudioButton(loading, progress, playing, animated) {
     RadialProgress(loading ? "fetching" : "icon", progress: loading ? progress : 0,

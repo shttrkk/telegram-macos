@@ -6,6 +6,7 @@ import LoomCompiler
 @testable import ChatInputPanel
 @testable import InlineStickerLayer
 import LoomUI
+import PlatformServices
 import TelegramCore
 import LoomSignalBridge; import Colors; import FoundationUtils; import TelegramTheme
 @testable import ChatUI
@@ -49,12 +50,48 @@ final class InputContextLoomSessionTests: XCTestCase {
         XCTAssertEqual(InputContextLoomMedia.key(InputContextLoomMedia.widgetName("-1000")), "-1000")
         XCTAssertNotEqual(InputContextLoomMedia.widgetName("-1000"), InputContextLoomMedia.name("-1000"))
 
-        let clue = InputContextLoomMedia.clueName("-5:0", file: first)
-        XCTAssertNotEqual(clue, InputContextLoomMedia.clueName("-5:0", file: second))
-        XCTAssertEqual(InputContextLoomMedia.clue(clue)?.key, "-5:0")
-        XCTAssertEqual(InputContextLoomMedia.clue(clue)?.file, InputContextLoomMedia.clueFile(first))
-        XCTAssertNil(InputContextLoomMedia.clue("inputContextClue:-5:0"))
-        XCTAssertNil(InputContextLoomMedia.key(clue))
+        let doc = try LoomCompiler.compile("ZStack { Media(\"frames:fs_1:loop\").id(\"s:0.artwork\"); Media(\"inputContextMedia:m:1@0\").id(\"m:1.artwork\") }")
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertEqual(InputContextLoomMedia.mediaKey(of: try XCTUnwrap(view.element(id: "s:0.artwork"))), "s:0")
+        XCTAssertEqual(InputContextLoomMedia.mediaKey(of: try XCTUnwrap(view.element(id: "m:1.artwork"))), "m:1")
+    }
+
+    func testSuggestionFrameRegistrationHandlesKindsTintAspectFitAndLiteMode() throws {
+        final class StubSource: FrameSourceProviding {
+            var descriptors: [FrameSourceDescriptor] = []
+            var released = 0
+            func register(_ d: FrameSourceDescriptor, load: @escaping FrameSourceLoader) -> FrameSourceRegistration? {
+                descriptors.append(d)
+                return FrameSourceRegistration(key: "fs_\(d.contentId.replacingOccurrences(of: "/", with: "_"))") { self.released += 1 }
+            }
+            func resolve(_ prefix: String, _ resolver: @escaping (String) -> FrameSourceResolved?) {}
+            func open(_ key: String) {}
+            func frames(_ r: UInt64, key: String, first: Int, count: Int, step: Int, width: Int32, height: Int32) {}
+            func close(_ key: String) {}
+            func park(_ key: String) {}
+            func attach(_ sink: FrameSourceSink?) {}
+            func detach(_ sink: FrameSourceSink) {}
+        }
+        let stub = StubSource()
+        let tintColor = PlatformColor(red: 1, green: 0, blue: 0, alpha: 1)
+        let tgs = makeChatTestMediaFile(fileId: EngineMedia.Id(namespace: 0, id: 10), resource: LocalFileMediaResource(fileId: 10), mimeType: "application/x-tgsticker", size: nil, attributes: [.FileName(fileName: "e.tgs"), .CustomEmoji(isPremium: false, isSingleColor: true, alt: "😀", packReference: nil)])
+        let webm = makeChatTestMediaFile(fileId: EngineMedia.Id(namespace: 0, id: 11), resource: LocalFileMediaResource(fileId: 11), mimeType: "video/webm", size: nil, attributes: [.FileName(fileName: "s.webm"), .Video(duration: 1, size: PixelDimensions(width: 100, height: 50), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil), .Sticker(displayText: "🎬", packReference: nil, maskData: nil)])
+        let webp = makeChatTestMediaFile(fileId: EngineMedia.Id(namespace: 0, id: 12), resource: LocalFileMediaResource(fileId: 12), mimeType: "image/webp", size: nil, attributes: [.FileName(fileName: "s.webp"), .ImageSize(size: PixelDimensions(width: 60, height: 100)), .Sticker(displayText: "🖼", packReference: nil, maskData: nil)])
+
+        do {
+            let r1 = try XCTUnwrap(InputContextLoomRecordCache.registerFrame(tgs, engine: nil, textColor: tintColor, box: CGSize(width: 30, height: 30), lite: false, source: stub))
+            let r2 = try XCTUnwrap(InputContextLoomRecordCache.registerFrame(webm, engine: nil, textColor: tintColor, box: CGSize(width: 75, height: 75), lite: false, source: stub))
+            let r3 = try XCTUnwrap(InputContextLoomRecordCache.registerFrame(webp, engine: nil, textColor: tintColor, box: CGSize(width: 75, height: 75), lite: false, source: stub))
+            let r4 = try XCTUnwrap(InputContextLoomRecordCache.registerFrame(tgs, engine: nil, textColor: tintColor, box: CGSize(width: 30, height: 30), lite: true, source: stub))
+            XCTAssertEqual(stub.descriptors.map(\.kind), [.lottie, .videoWebm, .stillImage, .lottie])
+            XCTAssertEqual([r1.mode, r2.mode, r3.mode, r4.mode], ["loop", "loop", "still", "still"])
+            XCTAssertEqual(r1.tint, tintColor.loomSRGBHex(uppercase: false))
+            XCTAssertNil(r2.tint)
+            XCTAssertEqual(r2.size, CGSize(width: 75, height: 37))
+            XCTAssertEqual(r3.size, CGSize(width: 45, height: 75))
+            XCTAssertEqual(stub.released, 0)
+        }
+        XCTAssertEqual(stub.released, 4)
     }
 
     func testPlacementScrollAndPaginationAcrossSearchAndInline() {

@@ -1,0 +1,13 @@
+test "Editor emojis place frames at exact coordinates and hide shimmer after load" {
+    set(emojis: [
+        ["id": "e1", "k": "fs_1", "m": "loop", "c": "#ff0000", "p": true, "x": 12.5, "y": 4.25, "w": 18, "h": 18],
+        ["id": "e2", "k": "fs_2", "m": "still", "p": true, "x": 40, "y": 4.25, "w": 20, "h": 12]
+    ])
+    expect(element("e1").exists && element("e1").frame.width == 18 && element("e1").frame.height == 18)
+    expect(element("e2").exists && element("e2").frame.width == 20 && element("e2").frame.height == 12)
+    expect(element("e1-p").exists && element("e2-p").exists)
+    handle("emojiReady", args: ["fs_1"])
+    expect(!element("e1-p").exists && element("e2-p").exists)
+    set(reducedMotion: true)
+    expect(state("reducedMotion"))
+}

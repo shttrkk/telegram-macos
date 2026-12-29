@@ -10,6 +10,7 @@ final class BlockLayout {
     struct CachedEmojiAttachment {
         let instanceID: String
         let id: String
+        let location: Int
         let renderBoost: CGFloat
         let rect: CGRect
     }
@@ -112,6 +113,7 @@ final class BlockLayout {
     var length: Int { flow.text.length }
 
     var hasSpoilerHidden: Bool { !hiddenRanges.isEmpty }
+    func isSpoilerHidden(at location: Int) -> Bool { hiddenRanges.contains { NSLocationInRange(location, $0) } }
 
     func spoilerRuns() -> [CachedSpoilerRun] {
         guard hasSpoilers else { return [] }
@@ -140,7 +142,7 @@ final class BlockLayout {
         attr.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attr.length), options: []) { value, range, _ in
             guard let att = EmojiTextAttachment.attribute(value),
                   let box = selectionRects(start: range.location, end: range.location + range.length).first else { return }
-            items.append(CachedEmojiAttachment(instanceID: att.ref.instanceID, id: att.ref.id, renderBoost: att.renderBoost, rect: box))
+            items.append(CachedEmojiAttachment(instanceID: att.ref.instanceID, id: att.ref.id, location: range.location, renderBoost: att.renderBoost, rect: box))
         }
         cachedEmojiAttachments = (contentVersion, width, items)
         return items

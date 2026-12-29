@@ -5446,6 +5446,13 @@
       "events": {}, "ids": [], "roles": [], "sizes": {},
       "sample": "item: nil, selected: nil"
     },
+    "MediaSuggestionTile": {
+      "family": "chat", "version": 1, "protected": false,
+      "summary": "A media or sticker tile in the inline bot suggestions row.",
+      "parameters": ["item", "width", "height"],
+      "events": {}, "ids": [], "roles": [], "sizes": {},
+      "sample": "item: nil, width: 50, height: 50"
+    },
     "InlineAudioButton": {
       "family": "chat", "version": 1, "protected": false,
       "summary": "The play, pause and loading button of an inline bot audio result.",
@@ -8877,6 +8884,13 @@
       "parameters": ["x", "y", "width", "height"],
       "events": {}, "ids": [], "roles": [], "sizes": {},
       "sample": "x: 5, y: 5, width: 60, height: 16"
+    },
+    "EditorEmojiFrame": {
+      "family": "editor", "version": 1, "protected": false,
+      "summary": "A frame-backed custom emoji and loading shimmer in the rich text editor.",
+      "parameters": ["item", "reducedMotion", "loaded"],
+      "events": {}, "ids": [], "roles": [], "sizes": {},
+      "sample": "item: nil, reducedMotion: false, loaded: false"
     },
     "CanvasEmojiStamp": {
       "family": "editor", "version": 1, "protected": false,

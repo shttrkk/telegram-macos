@@ -2,90 +2,52 @@ import Colors; import Foundation; import LoomCore; import LoomUI; import Platfor
 import RichTextEditorCore
 
 @available(macOS 12, *)
-final class HostedEmojiLayer {
-    private let attachment: EditorEmojiLayer
-    private let renderSize: CGSize
-    private(set) var canvasFrame: CGRect
-    private var placedFrame: CGRect
-    private var playable = false
-
-    init(_ attachment: EditorEmojiLayer, canvasFrame: CGRect, overlay: LoomPresentationHost) {
-        self.attachment = attachment
-        self.canvasFrame = canvasFrame
-        placedFrame = canvasFrame
-        renderSize = canvasFrame.size
-        attachment.setPlayable(false)
-        attachment.layer.frame = canvasFrame
-        if let layer = attachment.layer.appKitLayer { overlay.layer?.addSublayer(layer) }
-        attachment.hosted(overlay)
-    }
-
-    deinit {
-        if playable { attachment.setPlayable(false) }
-        attachment.hosted(nil)
-        attachment.layer.removeFromSuperlayer()
-    }
-
-    func place(at frame: CGRect) {
-        canvasFrame = frame
-        let renderFrame = CGRect(origin: frame.origin, size: renderSize)
-        if placedFrame != renderFrame {
-            placedFrame = renderFrame
-            attachment.layer.frame = renderFrame
-        }
-    }
-
-    func update(visible: CGRect, prefetched: CGRect) {
-        let hidden = !prefetched.intersects(canvasFrame)
-        if attachment.layer.isHidden != hidden { attachment.layer.isHidden = hidden }
-        let next = !hidden && visible.intersects(canvasFrame)
-        if playable != next {
-            playable = next
-            attachment.setPlayable(next)
-        }
-    }
-}
-
-@available(macOS 12, *)
 extension DocumentCanvasSession {
     func syncEmojiViews() {
-        if emojiLayers.isEmpty && !root.containsTextLayout(where: { $0.hasAttachments }) {
+        if emojiFrames.isEmpty && !root.containsTextLayout(where: { $0.hasAttachments }) {
             return
         }
-        var present = Set<String>()
-        present.reserveCapacity(emojiLayers.count)
-        let managesLayers = emojiLayerProvider != nil || !emojiLayers.isEmpty
-        if managesLayers {
-            Platform.current.compositor.begin(animated: false)
+        let textColor = editorAppearance.defaultForeground
+        let colorHex = textColor.loomSRGBHex(uppercase: false)
+        if emojiTextColor != colorHex {
+            emojiTextColor = colorHex
+            emojiFrames = [:]
         }
-        defer { if managesLayers { Platform.current.compositor.commit() } }
-
-        func process(layout: BlockLayout, canvasOrigin: CGPoint) {
+        var nextFrames: [String: EditorEmojiFrame] = [:]
+        var records: [Value] = []
+        root.forEachVisibleTextLayout { layout, _, _, origin in
             guard layout.hasAttachments else { return }
-            for item in layout.emojiAttachments() {
-                let canvasRect = item.rect.offsetBy(dx: canvasOrigin.x, dy: canvasOrigin.y)
-                    .insetBy(dx: -item.renderBoost / 2, dy: -item.renderBoost / 2)
-                present.insert(item.instanceID)
-                if let layer = emojiLayers[item.instanceID] {
-                    layer.place(at: canvasRect)
-                } else if let attachment = emojiLayerProvider?(item.id, canvasRect.size) {
-                    emojiLayers[item.instanceID] = HostedEmojiLayer(attachment, canvasFrame: canvasRect, overlay: emojiOverlay)
+            for item in layout.emojiAttachments() where !layout.isSpoilerHidden(at: item.location) {
+                guard let frame = emojiFrames[item.instanceID] ?? emojiFrameProvider?(item.id, textColor) else { continue }
+                nextFrames[item.instanceID] = frame
+                let box = item.rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -item.renderBoost / 2, dy: -item.renderBoost / 2)
+                let fitted: CGRect
+                if let dims = frame.aspectSize, dims.width > 0, dims.height > 0 {
+                    let scale = min(box.width / dims.width, box.height / dims.height)
+                    let w = dims.width * scale, h = dims.height * scale
+                    fitted = CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
+                } else {
+                    let side = min(box.width, box.height)
+                    fitted = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
                 }
+                var fields: [String: Value] = [
+                    "id": .string(item.instanceID), "k": .string(frame.key), "m": .string(frame.mode),
+                    "x": .double(Double(fitted.minX)), "y": .double(Double(fitted.minY)),
+                    "w": .double(Double(fitted.width)), "h": .double(Double(fitted.height)),
+                ]
+                if let tint = frame.tint { fields["c"] = .string(tint) }
+                if frame.placeholder { fields["p"] = .bool(true) }
+                records.append(.record(fields))
             }
         }
-
-        root.forEachVisibleTextLayout { layout, _, _, origin in
-            process(layout: layout, canvasOrigin: origin)
-        }
-        for (iid, _) in emojiLayers where !present.contains(iid) { emojiLayers[iid] = nil }
-        cullEmojiLayers()
-    }
-
-    func cullEmojiLayers() {
-        guard !emojiLayers.isEmpty else { return }
-        let prefetched = (scrolledRect ?? bounds).insetBy(dx: -emojiCullMargin, dy: -emojiCullMargin)
-        let playableWindow = view.window.map { $0.isKeyWindow || !$0.canBecomeKey } == true
-        let visible = playableWindow && !emojiOverlay.isHiddenOrHasHiddenAncestor ? emojiOverlay.visibleRect : .zero
-        Platform.current.compositor.batch(animated: false) { for host in emojiLayers.values { host.update(visible: visible, prefetched: prefetched) } }
+        emojiFrames = nextFrames
+        let value = Value.list(records)
+        guard value != placedEmojis else { return }
+        placedEmojis = value
+        guard !records.isEmpty || _emojiOverlay != nil else { return }
+        let overlay = emojiOverlay
+        if overlay.frame != bounds { overlay.frame = bounds }
+        overlay.runtime.set("emojis", value)
+        overlay.updateNow()
     }
 }

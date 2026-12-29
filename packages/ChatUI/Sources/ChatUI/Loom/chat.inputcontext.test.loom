@@ -1061,3 +1061,40 @@ test "the left and right keys mark the suggestion on that side, also in a right-
     expect(keyForward("right", false) && !keyForward("left", false))
     expect(keyForward("left", true) && !keyForward("right", true))
 }
+
+test "Frame-backed emoji, sticker and inline sticker rows show shimmer until emojiReady and keep artwork ids" {
+    set(width: 414)
+    handle("update", args: [[[
+        "id": "stickers", "kind": "stickerRow", "height": 83, "gridWidth": 414, "gridScale": 2, "columns": 5,
+        "cells": [
+            ["k": "fs_st0", "m": "loop", "w": 75, "h": 75, "width": 82.5, "height": 82.5, "stickerText": "🐱"],
+            ["k": "fs_st1", "m": "still", "w": 75, "h": 50, "width": 82.5, "height": 82.5, "stickerText": "🐶"]
+        ]
+    ]], "stickers", -1, false])
+    expect(element("stickers:0.artwork").exists && element("stickers:0.p").exists && element("stickers:1.p").exists)
+    expect(element("stickers:0.artwork").frame.width == 75 && element("stickers:0.artwork").frame.height == 75)
+    expect(element("stickers:1.artwork").frame.width == 75 && element("stickers:1.artwork").frame.height == 50)
+    handle("emojiReady", args: ["fs_st0"])
+    expect(!element("stickers:0.p").exists && element("stickers:1.p").exists)
+
+    handle("update", args: [[[
+        "id": "media", "kind": "mediaRow", "height": 100, "tileHeight": 100, "gridWidth": 400,
+        "cells": [
+            ["k": "fs_m0", "m": "loop", "width": 100, "height": 100, "sticker": ["animated": true, "text": "🌙"]]
+        ]
+    ]], "inline", -1, false])
+    expect(element("media:0.artwork").exists && element("media:0.p").exists)
+    handle("emojiReady", args: ["fs_m0"])
+    expect(!element("media:0.p").exists)
+
+    handle("update", args: [[[
+        "id": "em", "kind": "emoji", "firstWord": false,
+        "customEmoji": [["k": "fs_e0", "m": "loop", "c": "#112233", "w": 30, "h": 30, "customText": "😀", "requiresPremium": false]],
+        "plainEmoji": [["text": "🙂"]]
+    ]], "emoji", -1, false])
+    expect(element("em:0").exists && element("em:1").exists)
+    tap("em:0")
+    expectCall("ui.chooseSuggestion", args: ["em:0", false, ""], count: 1)
+    set(reducedMotion: true)
+    expect(state("reducedMotion"))
+}

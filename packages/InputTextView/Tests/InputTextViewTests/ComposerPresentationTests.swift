@@ -1,7 +1,9 @@
 import Colors
 import Foundation
+import LoomCore
 import LoomUI
 import PlatformServices
+import TelegramCore
 @testable import ChatInputText
 @testable import InputView
 import XCTest
@@ -303,5 +305,53 @@ final class ComposerPresentationTests: InputEditorTestCase {
         editor.view.setEmojiOpacities([1, 0.3])
         XCTAssertEqual(editor.view.containerView.element(id: "71:0")?.style.opacity, 1)
         XCTAssertEqual(editor.view.containerView.element(id: "72:0")?.style.opacity ?? 0, 0.3, accuracy: 0.01)
+    }
+
+    func testSwapSuggestionsBuildRowsRegistersFramesTintFitAndLiteMode() throws {
+        final class StubSource: FrameSourceProviding {
+            var descriptors: [FrameSourceDescriptor] = []
+            var released = 0
+            func register(_ d: FrameSourceDescriptor, load: @escaping FrameSourceLoader) -> FrameSourceRegistration? {
+                descriptors.append(d)
+                return FrameSourceRegistration(key: "fs_\(d.contentId.replacingOccurrences(of: "/", with: "_"))") { self.released += 1 }
+            }
+            func resolve(_ prefix: String, _ resolver: @escaping (String) -> FrameSourceResolved?) {}
+            func open(_ key: String) {}
+            func frames(_ r: UInt64, key: String, first: Int, count: Int, step: Int, width: Int32, height: Int32) {}
+            func close(_ key: String) {}
+            func park(_ key: String) {}
+            func attach(_ sink: FrameSourceSink?) {}
+            func detach(_ sink: FrameSourceSink) {}
+        }
+        let stub = StubSource()
+        let tint = PlatformColor(red: 0, green: 0.5, blue: 1, alpha: 1)
+        func makeFile(_ id: Int64, mime: String, attrs: [TelegramMediaFileAttribute]) -> TelegramMediaFile {
+            TelegramMediaFile(fileId: EngineMedia.Id(namespace: 0, id: id), partialReference: nil, resource: LocalFileMediaResource(fileId: id), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: mime, size: nil, attributes: attrs, alternativeRepresentations: [])
+        }
+        let tgs = makeFile(1, mime: "application/x-tgsticker", attrs: [.FileName(fileName: "e.tgs"), .CustomEmoji(isPremium: false, isSingleColor: true, alt: "😀", packReference: nil)])
+        let webm = makeFile(2, mime: "video/webm", attrs: [.FileName(fileName: "s.webm"), .Video(duration: 1, size: PixelDimensions(width: 100, height: 50), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil), .Sticker(displayText: "🎬", packReference: nil, maskData: nil)])
+        let webp = makeFile(3, mime: "image/webp", attrs: [.FileName(fileName: "s.webp"), .ImageSize(size: PixelDimensions(width: 60, height: 100)), .Sticker(displayText: "🖼", packReference: nil, maskData: nil)])
+        let built = InputSwapSuggestionsPanel.buildRows([tgs, webm, webp, tgs], engine: nil, textColor: tint, still: false, source: stub)
+        XCTAssertEqual(built.rows.count, 4)
+        XCTAssertEqual(stub.descriptors.map(\.kind), [.lottie, .videoWebm, .stillImage, .lottie])
+        let recs: [LoomRecord] = built.rows.compactMap {
+            if case let .record(r) = $0 { return r }
+            return nil
+        }
+        XCTAssertEqual(recs.compactMap { $0["id"]?.asString }, ["1", "2", "3", "1.1"])
+        XCTAssertEqual(recs.compactMap { $0["m"]?.asString }, ["loop", "loop", "still", "loop"])
+        XCTAssertEqual(recs[0]["k"], recs[3]["k"])
+        XCTAssertEqual(try XCTUnwrap(recs[0]["c"]?.asString), tint.loomSRGBHex(uppercase: false))
+        XCTAssertNil(recs[1]["c"])
+        XCTAssertEqual(recs[1]["w"]?.asDouble, 30)
+        XCTAssertEqual(recs[1]["h"]?.asDouble, 15)
+        XCTAssertEqual(recs[2]["w"]?.asDouble, 18)
+        XCTAssertEqual(recs[2]["h"]?.asDouble, 30)
+        let lite = InputSwapSuggestionsPanel.buildRows([tgs, webm], engine: nil, textColor: tint, still: true, source: stub)
+        let liteModes: [String] = lite.rows.compactMap {
+            if case let .record(r) = $0 { return r["m"]?.asString }
+            return nil
+        }
+        XCTAssertEqual(liteModes, ["still", "still"])
     }
 }

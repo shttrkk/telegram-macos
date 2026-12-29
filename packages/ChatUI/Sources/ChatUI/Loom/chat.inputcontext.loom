@@ -2,6 +2,7 @@ import app
 import account
 import settings
 import media
+import motion
 import nameMark from "telegram:peerStatus"
 import text
 import ui
@@ -13,6 +14,8 @@ meta structuralAnimation = 0
 meta widthState = "width"
 
 state premium = false from account.isPremium()
+state reducedMotion = false from motion.reduced()
+state emojiLoaded = [:]
 state usedChannelHashtag = false from settings.get("input.channel_hashtag_used")
 state rows = []
 state kind = ""
@@ -160,10 +163,10 @@ func widgetLabel(row) {
 
 func emojiClues(row) = slice(premium ? row.customEmoji : filter(row.customEmoji, clue => !clue.requiresPremium), 0, 30) + row.plainEmoji
 func initialEmojiCell(row) = row.firstWord ? findIndex(row.cells, clue => clue.matchesCurrent) : (count(row.cells) > 0 ? 0 : -1)
-func emojiClueLabel(clue, fallback) = clue.media ? (clue.customText ?? clue.stickerText ?? fallback) : trim(clue.text)
+func emojiClueLabel(clue, fallback) = clue.k || clue.media ? (clue.customText ?? clue.stickerText ?? fallback) : trim(clue.text)
 
-func emojiAttachment(item, key) = item.file == nil ? item : [...item, "action": key, "media": "inputContextClue:" + key + "@" + item.file]
-func gridAttachment(item, key) = item.revision == nil ? item : [...item, "id": key, "media": "inputContextMedia:" + key + "@" + item.revision]
+func emojiAttachment(item, key) = item.k != nil ? [...item, "action": key] : (item.file == nil ? item : [...item, "action": key, "media": "inputContextClue:" + key + "@" + item.file])
+func gridAttachment(item, key) = item.k != nil ? [...item, "id": key] : (item.revision == nil ? item : [...item, "id": key, "media": "inputContextMedia:" + key + "@" + item.revision])
 
 func emojiAttachments(row) {
     let custom = map(row.customEmoji, (item, i) => emojiAttachment(item, row.id + ":" + "\(i)"))
@@ -287,6 +290,10 @@ on widgetHeight(id, height) {
         rows[i] = widgetLayout([...rows[i], "widgetReportedHeight": height], width, false)
         updateAudioRows()
     }
+}
+
+on emojiReady(k) {
+    emojiLoaded[k] = true
 }
 
 on clear() {
@@ -551,7 +558,8 @@ component EmojiSuggestion(row, on) {
     HStack(spacing: 0) {
         ScrollView(.horizontal, reveal: on && cell >= 0 ? row.id + ":" + "\(cell)" : "", wheel: "pass") {
             for clue, i in row.cells key i {
-                EmojiSuggestionCell(clue: clue, selected: on && cell == i).id(row.id + ":" + "\(i)").accessibility(emojiClueLabel(clue, l10n("VoiceOver.Common.Emoji")), role: "button").onTap {
+                let item = clue.k != nil ? [...clue, "rm": reducedMotion, "loaded": emojiLoaded[clue.k] == true] : clue
+                EmojiSuggestionCell(clue: item, selected: on && cell == i).id(row.id + ":" + "\(i)").accessibility(emojiClueLabel(clue, l10n("VoiceOver.Common.Emoji")), role: "button").onTap {
                     selected = row.id
                     highlighted = ""
                     cell = i
@@ -583,7 +591,8 @@ component StickerSuggestion(row, on) {
     ZStack(alignment: .leading) {
         for item, i in row.cells key item.id {
             let x = reduce(slice(row.cells, 0, i), spacing, (left, previous) => left + (spacing + previous.width - 4))
-            StickerSuggestionCell(item: item, selected: on && cell == i)
+            let cellItem = item.k != nil ? [...item, "rm": reducedMotion, "loaded": emojiLoaded[item.k] == true] : item
+            StickerSuggestionCell(item: cellItem, selected: on && cell == i)
                 .margin(leading: x)
                 .id(item.id)
                 .accessibility(stickerCellLabel(item), role: "button")
@@ -617,9 +626,10 @@ component MediaSuggestion(row) {
         for item, i in row.cells key item.id {
             let size = fitted[i]
             let x = sum(slice(positions, 0, i), previous => previous.width) + (inset ? 3 : 0)
-            ZStack {
-                Media(item.media).frame(width: max(0, size.width - trim), height: max(0, size.height - trim)).id(item.id + ".artwork")
-            }.frame(width: max(0, size.width - trim), height: max(0, size.height - trim))
+            let tileW = max(0, size.width - trim)
+            let tileH = max(0, size.height - trim)
+            let tileItem = item.k != nil ? [...item, "rm": reducedMotion, "loaded": emojiLoaded[item.k] == true] : item
+            MediaSuggestionTile(item: tileItem, width: tileW, height: tileH)
                 .margin(leading: x, top: inset ? 1 : 0)
                 .id(item.id)
                 .accessibility(inlineMediaLabel(item), role: "button")

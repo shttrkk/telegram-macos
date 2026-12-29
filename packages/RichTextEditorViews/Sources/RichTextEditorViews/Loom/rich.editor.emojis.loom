@@ -1,0 +1,20 @@
+import motion
+
+meta background = "clear"
+meta acceptsFocus = false
+meta pixelSnap = false
+meta structuralAnimation = 0
+
+state emojis = []
+state reducedMotion = false from motion.reduced()
+state emojiLoaded = [:]
+
+on emojiReady(k) {
+    emojiLoaded[k] = true
+}
+
+ZStack(alignment: .topLeading) {
+    for e in emojis key e.id {
+        EditorEmojiFrame(item: e, reducedMotion: reducedMotion, loaded: emojiLoaded[e.k] == true)
+    }
+}.fillWidth().fillHeight().layoutDirection(.leftToRight).hitThrough()

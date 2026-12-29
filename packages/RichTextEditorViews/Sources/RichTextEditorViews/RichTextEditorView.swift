@@ -3,15 +3,24 @@ import RichTextEditorCore
 import struct RichTextEditorCore.Document
 
 @available(macOS 12, *)
-public struct EditorEmojiLayer {
-    let layer: LoomHostLayer
-    let hosted: (LoomHost?) -> Void
-    let setPlayable: (Bool) -> Void
+public struct EditorEmojiFrame {
+    let key: String
+    let mode: String
+    let tint: String?
+    let placeholder: Bool
+    let aspectSize: CGSize?
+    private let registration: FrameSourceRegistration?
 
-    public init(_ layer: LoomHostLayer, hosted: @escaping (LoomHost?) -> Void = { _ in }, setPlayable: @escaping (Bool) -> Void = { _ in }) {
-        self.layer = layer
-        self.hosted = hosted
-        self.setPlayable = setPlayable
+    public init(registration: FrameSourceRegistration, mode: String = "loop", tint: String? = nil,
+                placeholder: Bool = true, aspectSize: CGSize? = nil) {
+        (key, self.mode, self.tint, self.placeholder, self.aspectSize, self.registration) =
+            (registration.key, mode, tint, placeholder, aspectSize, registration)
+    }
+
+    public init(key: String, mode: String = "loop", tint: String? = nil,
+                placeholder: Bool = true, aspectSize: CGSize? = nil) {
+        (self.key, self.mode, self.tint, self.placeholder, self.aspectSize, registration) =
+            (key, mode, tint, placeholder, aspectSize, nil)
     }
 }
 

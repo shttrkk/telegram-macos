@@ -272,7 +272,7 @@ final class SpoilerOverlayTests: AppKitTestCase {
 
         var emojiAttrs = CharacterAttributes()
         emojiAttrs.emoji = EmojiRef(id: "e1", instanceID: "i1", altText: "😀")
-        view.emojiLayerProvider = { _, _ in EditorEmojiLayer(SimpleLayer()) }
+        view.emojiFrameProvider = { id, _ in EditorEmojiFrame(key: "k_\(id)", mode: "loop") }
         view.setParagraphs([
             ParagraphBlock(id: BlockID("mixed"), runs: [
                 TextRun(text: "Prefix "),
@@ -284,14 +284,13 @@ final class SpoilerOverlayTests: AppKitTestCase {
         view.layoutSubtreeIfNeeded()
         let dustView = try XCTUnwrap(view.spoilerDustViews.values.first)
         let wideFrame = dustView.canvasFrame
-        let emojiView = try XCTUnwrap(view.emojiLayers["i1"])
-        let wideEmojiOrigin = emojiView.canvasFrame.origin
+        let wideEmojiOrigin = view.emojiOverlay.rect(of: try XCTUnwrap(view.emojiOverlay.element(id: "i1"))).origin
 
         view.frame = CGRect(x: 0, y: 0, width: 120, height: 400)
         view.setParagraphsWidthIfNeeded(120)
         view.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(dustView.canvasFrame.height, wideFrame.height)
-        XCTAssertNotEqual(emojiView.canvasFrame.origin, wideEmojiOrigin)
+        XCTAssertNotEqual(view.emojiOverlay.rect(of: try XCTUnwrap(view.emojiOverlay.element(id: "i1"))).origin, wideEmojiOrigin)
 
         let order = try [view.emojiOverlay, view.spoilerOverlay, view.mediaBlockHost].map { try XCTUnwrap(view.view.subviews.firstIndex(of: $0)) }
         XCTAssertEqual(order, order.sorted())

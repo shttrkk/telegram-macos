@@ -2,7 +2,6 @@ import Foundation
 import AppAnalytics
 import ChatCore
 import ChatInputPanel
-import InlineStickerLayer
 import InAppSettings
 import InputDataUI
 import InputView
@@ -14,6 +13,7 @@ import RichTextEditorCore
 import RichTextEditorViews
 import TelegramCore
 import TelegramTheme
+import TelegramUtils
 
 @available(macOS 12, *)
 final class ChatRichDraftEditorMount: ChatInputRichDraftPreview {
@@ -112,11 +112,11 @@ final class ChatRichDraftEditorMount: ChatInputRichDraftPreview {
         editor.onContentHeightChange = { [weak self] in self?.onEditorHeightChange?() }
         editor.canvas.onSelectionOrFormatChange = { [weak self] in self?.onEditorContentChange?() }
         if let context = chatInteraction?.interactionContext {
-            editor.canvas.emojiLayerProvider = { id, size in
-                guard let fileId = Int64(id) else { return nil }
-                let emoji = TextInputTextCustomEmojiAttribute(fileId: fileId, file: nil, emoji: "")
-                let layer = InlineStickerItemLayer(account: context.account, inlinePacksContext: context.inlinePacksContext, emoji: emoji, size: size)
-                return EditorEmojiLayer(layer, hosted: { layer.superview = $0 as? PlatformHost }, setPlayable: { layer.isPlayable = $0 })
+            editor.canvas.emojiFrameProvider = { [weak context] id, textColor in
+                guard let context, let fileId = Int64(id),
+                      let reg = EmojiFrames.register(fileId: fileId, context: context, textColor: textColor) else { return nil }
+                return EditorEmojiFrame(registration: reg.registration, mode: EmojiFramePlayback.loop.mode(still: context.isLite(.emoji)),
+                                        tint: reg.tint?.loomSRGBHex(uppercase: false), placeholder: true)
             }
         }
         RichTextEditorCoordinator.installSyntaxHighlighter(on: editor, theme: { [weak self] in
