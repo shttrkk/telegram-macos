@@ -34,7 +34,13 @@ state focusKeyframes = focusKeyframeDefaults
 state auctions = []
 state widgetFocused = nil
 state covered = false
+state reducedMotion = false from motion.reduced()
+state emojiLoaded = [:]
 state now = 0 from time.now(1000, auctionRuns(auctions, now))
+
+on emojiReady(k) {
+    emojiLoaded[k] = true
+}
 
 on activateListSender(key, selecting) {
     if selecting { emit("selectMessage", key) }
@@ -160,7 +166,7 @@ ScrollView(anchor: .bottom) {
                                 DrawnSticker(b: b, x: x, ins: row.ins, hovered: hovered).frame(height: row.h).fillWidth()
                             }
                         } else {
-                            TextBubble(b: b, hovered: hovered, x: x, ins: row.ins, upd: m, tk: ticks["\(row.k)"], fk: fk && fk.mw ? fk : nil, now: now)
+                            TextBubble(b: b, hovered: hovered, x: x, ins: row.ins, upd: m, tk: ticks["\(row.k)"], fk: fk && fk.mw ? fk : nil, now: now, rm: reducedMotion, ld: emojiLoaded)
                         }
                         if b.chrome && b.chrome.sender {
                             let sender = b.chrome.sender

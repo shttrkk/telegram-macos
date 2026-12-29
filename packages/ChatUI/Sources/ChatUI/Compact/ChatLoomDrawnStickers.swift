@@ -129,8 +129,9 @@ struct ChatLoomDrawnSticker {
             if let item = staticItem, let file = item.staticSticker {
                 let raw = file.dimensions?.size
                 let size = (raw.flatMap { $0.width > 0 && $0.height > 0 ? $0.aspectFitted(content.size) : nil }) ?? content.size
-                if let bundle = ChatLoomDrawnInlineEmoji.bundle(file) {
-                    media.append(ChatLoomDrawnRecord.media(ChatLoomDrawnInlineEmoji.reactionPrefix + bundle, frame: content.roundedCenter(size)))
+                if let artwork = ChatLoomDrawnInlineEmoji.bundleArtwork(file, side: max(size.width, size.height), template: false),
+                   let name = images.admit([artwork])?.first {
+                    still = ChatLoomDrawnRecord.media(name, frame: content.roundedCenter(size))
                 } else {
                     guard let name = images.sticker(file, account: item.context.account, size: size, message: item.message) else { return .imagesRejected }
                     still = ChatLoomDrawnRecord.media(name, frame: content.roundedCenter(size))

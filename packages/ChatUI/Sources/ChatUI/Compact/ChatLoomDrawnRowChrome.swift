@@ -127,8 +127,10 @@ struct ChatLoomDrawnRowChrome {
             case let .status(fileId, file, color):
                 facts.color = ChatLoomTextBubble.color(color)
                 let size = frame.size
-                if let file, let bundle = ChatLoomDrawnInlineEmoji.bundle(file, tint: file.paintToText ? color : nil) {
-                    facts.emoji = bundle
+                if let file, let artwork = ChatLoomDrawnInlineEmoji.bundleArtwork(file, side: size.width, template: file.paintToText),
+                   let name = images.admit([artwork])?.first {
+                    facts.image = name
+                    if file.paintToText { facts.tint = facts.color }
                 } else if let file, !file.isAnimatedSticker, !file.isVideoSticker, !file.isVideo, let account,
                    let name = images.sticker(file, account: account, size: size) {
                     facts.image = name
@@ -139,8 +141,9 @@ struct ChatLoomDrawnRowChrome {
                                                                     policy: .playCount(2), checkStatus: true)
                 }
             case let .effect(file, fallback):
-                if let bundle = ChatLoomDrawnInlineEmoji.bundle(file) {
-                    facts.emoji = bundle
+                if let artwork = ChatLoomDrawnInlineEmoji.bundleArtwork(file, side: 12, template: false),
+                   let name = images.admit([artwork])?.first {
+                    facts.image = name
                 } else if let image = account.flatMap({ images.sticker(file, account: $0, size: CGSize(width: 12, height: 12), fallback: fallback) }) {
                     if images.isPendingSticker(image) { facts.emoji = image } else { facts.image = image }
                 }

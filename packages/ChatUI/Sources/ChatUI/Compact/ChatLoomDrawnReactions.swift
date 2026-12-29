@@ -142,9 +142,6 @@ enum ChatLoomDrawnReactions {
         if let artwork = ChatLoomDrawnInlineEmoji.bundleArtwork(file, side: side, template: file.paintToText), let name = images.admit([artwork])?.first {
             return (name, nil, fallback, file.paintToText)
         }
-        if let bundle = ChatLoomDrawnInlineEmoji.bundle(file, tint: file.paintToText ? tint : nil) {
-            return (nil, bundle, fallback, false)
-        }
         let size = CGSize(width: side, height: side)
         let name = images.sticker(file, account: reaction.context.account, size: size, fallback: fallback, tint: file.paintToText ? tint : nil)
         if let name, images.isPendingSticker(name) { return (nil, name, fallback, false) }

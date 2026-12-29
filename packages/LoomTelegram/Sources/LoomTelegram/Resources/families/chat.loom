@@ -940,6 +940,8 @@ component QuoteFoldArrow(color, expanded = false) {
     Path(expanded ? "M0 7L5 2L9 6" : "M0 0L5 5L9 1").contentMode("original").border(color, 1.5).lineCap("round").lineJoin("round")
         .frame(width: 10, height: 7).hitThrough()
 }
+func messageEmojiSource(e, rm) = "frames:\(e.k):\(rm ? "still" : e.m)"
+
 component MessageText(s, x, y, f, m = null, fade = false, ins = 0, above = false) {
     if f && (f.h || f.rd || f.th || (f.sm && !f.mf)) {
         if f.h {
@@ -954,6 +956,15 @@ component MessageText(s, x, y, f, m = null, fade = false, ins = 0, above = false
                     Text(spans: s).mask("shimmer")
                 } else {
                     Text(spans: s)
+                }
+                if f.em {
+                    for e, i in f.em key i {
+                        if e.p && !(f.ld && f.ld[e.k]) {
+                            ShimmerBlock(radius: min(4, e.w / 4)).frame(width: e.w, height: e.h).offset(x: e.x, y: e.y).hitThrough().accessibility(role: "none").id(e.id ? "\(e.id)-p" : nil)
+                        }
+                        Media(messageEmojiSource(e, f.rm)).tint(e.c).frame(width: e.w, height: e.h).offset(x: e.x, y: e.y).hitThrough().accessibility(role: "none").id(e.id)
+                            .onChange { if e.p && newValue.event == "load" { emit("emojiReady", e.k) } }
+                    }
                 }
                 if f.ink {
                     ZStack(alignment: .topLeading) {
@@ -975,6 +986,15 @@ component MessageText(s, x, y, f, m = null, fade = false, ins = 0, above = false
         }
     } else {
         Text(spans: s).offset(x: x, y: y).animation(m).contentTransition(f.immediate ? "" : "textMorph").id(f.block ?? f.id).transition(f.block || fade ? (ins ? "none|fade/0.2/easeOut" : "fade/0.2/easeOut|fade/0.2/easeOut") : "")
+    }
+    if f && !f.h && f.em {
+        for e, i in f.em key i {
+            if e.p && !(f.ld && f.ld[e.k]) {
+                ShimmerBlock(radius: min(4, e.w / 4)).frame(width: e.w, height: e.h).offset(x: x + e.x, y: y + e.y).animation(m).hitThrough().accessibility(role: "none").aboveNatives(above).id(e.id ? "\(e.id)-p" : nil)
+            }
+            Media(messageEmojiSource(e, f.rm)).tint(e.c).frame(width: e.w, height: e.h).offset(x: x + e.x, y: y + e.y).animation(m).hitThrough().accessibility(role: "none").aboveNatives(above).id(e.id)
+                .onChange { if e.p && newValue.event == "load" { emit("emojiReady", e.k) } }
+        }
     }
 }
 component MediaVisualPlate(p) {
