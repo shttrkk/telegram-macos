@@ -3810,6 +3810,13 @@
       "events": {}, "ids": [], "roles": [], "sizes": {},
       "sample": "grid: \"M12 10H24V26H12Z\", selected: false"
     },
+    "AssistantActivity": {
+      "family": "activity", "version": 1, "protected": false,
+      "summary": "Moving cloud of points and electrical pulses for assistant activity.",
+      "parameters": ["size", "ink", "playing = true", "side = nil"],
+      "events": {}, "ids": ["cloud"], "roles": [], "sizes": {},
+      "sample": "size: 34, ink: \"text\""
+    },
     "AssistantDisclosure": {
       "family": "containers", "version": 1, "protected": false,
       "summary": "Animated disclosure for assistant projects and sections.",

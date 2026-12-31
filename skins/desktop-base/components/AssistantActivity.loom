@@ -1,0 +1,5 @@
+component AssistantActivity(size, ink, playing = true, side = nil) {
+    if playing && size > 0 {
+        ActivityCloud(size: size, ink: ink, side: side)
+    }
+}
