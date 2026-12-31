@@ -36,6 +36,7 @@ public final class EmojiesPanel {
     public private(set) var externalTopic: (title: String, iconColor: Int32)?
     public var closeCurrent: (() -> Void)?
     var onUpdate: ((Change) -> Void)?
+    weak var parentWindow: HandlerWindow?
     var carryReactions: (([(StickerFrame, CGRect)]) -> [String: ReactionCarry])?
 
     public init(selectedItems: [EmojiesSectionRowItem.SelectedItem] = []) {
@@ -323,7 +324,7 @@ public final class EmojiesLoomSession: LoomBoundLibrary, LoomAppDataHost {
     }
 
     func setSearchFocused(_ focused: Bool, origin: LoomView?) {
-        (origin ?? view)?.handlerWindow?.setTyping(focused, over: context.window)
+        (origin ?? view)?.handlerWindow?.setTyping(focused, over: panel.parentWindow ?? context.window)
     }
 
     static func elementRectInWindow(_ elementId: String, call: LoomCall, target: PlatformWindow, requireHostWindow: Bool = false) -> CGRect? {
@@ -1203,7 +1204,7 @@ private final class EmojiesHostedLayer: LoomSlotLayer {
             sticker.opacity = 0
             carriedPlayer = player
             carriedLayer = carried
-            DispatchQueue.main.asyncAfter(deadline: .now() + ReactionPickerReveal.duration) { [weak self, weak player] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + ReactionsWindowController.revealDuration) { [weak self, weak player] in
                 guard let self, let player, self.carriedPlayer === player else { return }
                 let settled = self.playback.settledStates
                 self.carriedPlayback.set((player.state

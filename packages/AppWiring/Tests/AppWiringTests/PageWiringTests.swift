@@ -5,7 +5,7 @@ import ChatListUI
 import ChatModeTypes
 import ColorPalette
 import Colors
-import EntertainmentUI
+@testable import EntertainmentUI
 import FeatureNavigation
 @testable import FeatureScreensUI
 import Foundation
@@ -895,6 +895,17 @@ final class PageWiringTests: WiringTestCase {
         let cancel = LockdownDialogsHooks.startRadialDust(host, host, host, .zero, host, {}, { finished = true })
         XCTAssertTrue(finished)
         cancel()
+    }
+
+    func testInvalidReactionMotionClosesThePickerBeforePresentation() throws {
+        let context = try account(), source = ReactionsWindowController.motionSource
+        defer { ReactionsWindowController.motionSource = source }
+        ReactionsWindowController.motionSource = .binary(Data())
+        var closes = 0, starts = 0
+        let picker = ReactionsWindowController(context, peerId: context.peerId, selectedItems: [], react: { _, _ in }, onClose: { closes += 1 })
+        XCTAssertEqual(closes, 1)
+        picker.show(.init(view: window.root, rowY: nil, collect: { [] }, revealDidStart: { starts += 1 }))
+        XCTAssertEqual([closes, starts], [1, 1])
     }
 
     func testReactionWithoutAPanelPlaysOverTheIconAndLetsClicksThrough() throws {
